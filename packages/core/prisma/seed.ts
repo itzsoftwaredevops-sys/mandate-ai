@@ -1,7 +1,23 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { hashCanonicalPayload } from "@mandate/shared-types";
 import { DEFAULT_DEMO_POLICY } from "@mandate/test-fixtures";
 import { generateCredentialToken, hashSecret } from "../src/crypto";
+
+// Load monorepo root .env if DATABASE_URL is not already in process.env
+if (!process.env.DATABASE_URL) {
+  const candidates = [
+    path.resolve(process.cwd(), ".env"),
+    path.resolve(process.cwd(), "../../.env"),
+  ];
+  for (const envPath of candidates) {
+    if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
+      process.loadEnvFile(envPath);
+      break;
+    }
+  }
+}
 
 const prisma = new PrismaClient();
 
