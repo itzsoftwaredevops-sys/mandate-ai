@@ -16,7 +16,7 @@ import {
   type GatewayEvaluateActionRequest,
 } from "@mandate/shared-types";
 import { appendAuditEvent } from "./audit-writer";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
+import { ConflictError, ForbiddenError, MandateError, NotFoundError, ValidationError } from "./errors";
 import type { AuthenticatedAgent, AuthenticatedHuman } from "./identity-service";
 import { assertPermission } from "./rbac";
 import {
@@ -109,6 +109,7 @@ export class ActionGateway {
   private readonly registry: SandboxToolRegistry;
   private readonly evaluator: typeof evaluatePolicies;
   private readonly approvalTtlMs: number;
+  private readonly agentRateWindow = new Map<string, number[]>();
 
   constructor(
     private readonly db: PrismaClient,
@@ -117,6 +118,39 @@ export class ActionGateway {
     this.registry = options.registry ?? defaultSandboxToolRegistry;
     this.evaluator = options.policyEvaluator ?? evaluatePolicies;
     this.approvalTtlMs = options.approvalTtlMs ?? 15 * 60 * 1000;
+  }
+
+  private async enforceAgentRateLimit(
+    agent: AuthenticatedAgent,
+    toolSlug: string,
+    nowMs: number
+  ): Promise<void> {
+    const key = `${agent.organizationId}:${agent.agentId}`;
+    const cutoff = nowMs - 60_000;
+    const recent = (this.agentRateWindow.get(key) ?? []).filter((t) => t > cutoff);
+    if (recent.length >= agent.rateLimitPerMinute) {
+      this.agentRateWindow.set(key, recent);
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "ACTION_RATE_LIMITED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "AGENT",
+        resourceId: agent.agentId,
+        payload: {
+          toolSlug,
+          rateLimitPerMinute: agent.rateLimitPerMinute,
+          observedInWindow: recent.length,
+        },
+      });
+      throw new MandateError(
+        429,
+        "AGENT_RATE_LIMITED",
+        `Agent rate limit exceeded (${agent.rateLimitPerMinute} requests/min)`
+      );
+    }
+    recent.push(nowMs);
+    this.agentRateWindow.set(key, recent);
   }
 
   validateActionRequest(raw: unknown): GatewayActionRequest {
@@ -434,6 +468,9 @@ export class ActionGateway {
       const terminal =
         existing.status === "DENIED" ||
         existing.status === "REQUIRES_APPROVAL" ||
+        existing.status === "APPROVED" ||
+        existing.status === "REJECTED" ||
+        existing.status === "EXPIRED" ||
         existing.status === "EXECUTED" ||
         existing.status === "FAILED";
 
@@ -660,39 +697,44 @@ export class ActionGateway {
       throw new ConflictError("Target tool has been deactivated", "TOOL_DEACTIVATED");
     }
 
-    if (approval.policyId && approval.policyVersionId) {
-      const pol = await this.db.policy.findFirst({
-        where: { id: approval.policyId, organizationId: agent.organizationId },
-      });
-      const ver = await this.db.policyVersion.findFirst({
-        where: { id: approval.policyVersionId, organizationId: agent.organizationId },
-      });
-      if (
-        !pol ||
-        pol.status !== "ACTIVE" ||
-        !pol.isEnabled ||
-        !ver ||
-        ver.status !== "PUBLISHED" ||
-        !ver.isActive
-      ) {
-        await appendAuditEvent(this.db, {
+    // Verify the full set of active published policy versions has not drifted (catches newly activated DENY policies)
+    const currentActiveVersions = await this.db.policyVersion.findMany({
+      where: {
+        organizationId: agent.organizationId,
+        status: "PUBLISHED",
+        isActive: true,
+        policy: {
           organizationId: agent.organizationId,
-          eventType: "APPROVAL_VALIDATION_FAILED",
-          actorType: "AGENT",
-          actorId: agent.agentId,
-          resourceType: "APPROVAL_REQUEST",
-          resourceId: approval.id,
-          payload: {
-            reason: "POLICY_CHANGED_SINCE_APPROVAL",
-            policyId: approval.policyId,
-            policyVersionId: approval.policyVersionId,
-          },
-        });
-        throw new ConflictError(
-          "Bound policy version is no longer active; approval cannot authorize execution",
-          "POLICY_CHANGED_SINCE_APPROVAL"
-        );
-      }
+          status: "ACTIVE",
+          isEnabled: true,
+        },
+      },
+      select: { id: true },
+    });
+    const currentSet = [...currentActiveVersions.map((v) => v.id)].sort();
+    const boundSet = [...approval.policyVersionIds].sort();
+    const policySetDrifted =
+      currentSet.length !== boundSet.length ||
+      currentSet.some((id, idx) => id !== boundSet[idx]);
+
+    if (policySetDrifted) {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_VALIDATION_FAILED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approval.id,
+        payload: {
+          reason: "POLICY_CHANGED_SINCE_APPROVAL",
+          policyId: approval.policyId,
+          policyVersionId: approval.policyVersionId,
+        },
+      });
+      throw new ConflictError(
+        "Bound policy version is no longer active or active policy set changed; approval cannot authorize execution",
+        "POLICY_CHANGED_SINCE_APPROVAL"
+      );
     }
 
     // Atomically consume approval and claim ActionRequest execution slot
@@ -929,9 +971,36 @@ export class ActionGateway {
     const normalized = this.normalizeAction(validated);
     const idempotencyKey = validated.idempotencyKey;
 
-    // 0. If executing under a human approvalId, enforce full approval binding & single-use consumption
+    // 0. Enforce per-agent rate limit
+    await this.enforceAgentRateLimit(agent, normalized.toolSlug, nowMs);
+
+    // 0b. Resolve registered tool FIRST (unknown tools always return 404 UNKNOWN_TOOL),
+    // then enforce agent.allowedToolSlugs allowlist (403 TOOL_NOT_ALLOWED_FOR_AGENT).
+    const toolDef = this.resolveRegisteredTool(normalized.toolSlug);
+    if (
+      agent.allowedToolSlugs.length > 0 &&
+      !agent.allowedToolSlugs.includes(normalized.toolSlug)
+    ) {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "ACTION_TOOL_SCOPE_DENIED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "AGENT",
+        resourceId: agent.agentId,
+        payload: {
+          toolSlug: normalized.toolSlug,
+          payloadHash: normalized.payloadHash,
+        },
+      });
+      throw new ForbiddenError(
+        `Agent is not authorized to invoke tool '${normalized.toolSlug}'`,
+        "TOOL_NOT_ALLOWED_FOR_AGENT"
+      );
+    }
+
+    // 0c. If executing under a human approvalId, enforce full approval binding & single-use consumption
     if (validated.approvalId) {
-      const toolDef = this.resolveRegisteredTool(normalized.toolSlug);
       const toolInputParsed = toolDef.inputSchema.safeParse(normalized.input);
       if (!toolInputParsed.success) {
         throw new ValidationError("Sandbox tool input validation failed", {
@@ -970,8 +1039,7 @@ export class ActionGateway {
       );
     }
 
-    // 2. Validate registered tool & input BEFORE claiming execution slot (unknown tool / bad payload never executes)
-    const toolDef = this.resolveRegisteredTool(normalized.toolSlug);
+    // 2. Validate tool input BEFORE claiming execution slot
     const toolInputParsed = toolDef.inputSchema.safeParse(normalized.input);
     if (!toolInputParsed.success) {
       throw new ValidationError("Sandbox tool input validation failed", {
@@ -990,8 +1058,11 @@ export class ActionGateway {
             slug: normalized.toolSlug,
           },
         },
-        select: { id: true },
+        select: { id: true, isEnabled: true },
       });
+      if (dbTool && !dbTool.isEnabled) {
+        throw new ConflictError("Target tool has been deactivated", "TOOL_DEACTIVATED");
+      }
 
       const created = await this.db.actionRequest.create({
         data: {

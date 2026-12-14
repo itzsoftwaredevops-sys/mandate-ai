@@ -74,6 +74,12 @@ export class LocalDevEd25519KeyProvider implements SigningKeyProvider {
   }
 
   rotateKey(newKeyId: string): Ed25519KeyPair {
+    if (!/^[a-zA-Z0-9_-]{3,64}$/.test(newKeyId)) {
+      throw new ConflictError(
+        "Signing key ID must be 3-64 alphanumeric, hyphen, or underscore characters",
+        "INVALID_KEY_ID"
+      );
+    }
     const pair = generateEd25519KeyPair(newKeyId);
     mkdirSync(this.keyDir, { recursive: true });
     const pubPath = path.join(this.keyDir, `${pair.keyId}.pub.pem`);
@@ -139,6 +145,19 @@ export class AuditService {
     newKeyId: string
   ): Promise<{ keyId: string; algorithm: "Ed25519"; publicKeyPem: string }> {
     assertPermission(actor.role, "org:update");
+    if (!/^[a-zA-Z0-9_-]{3,64}$/.test(newKeyId)) {
+      throw new ConflictError(
+        "Signing key ID must be 3-64 alphanumeric, hyphen, or underscore characters",
+        "INVALID_KEY_ID"
+      );
+    }
+    const existing = await this.db.auditSigningKey.findUnique({ where: { keyId: newKeyId } });
+    if (existing) {
+      throw new ConflictError(
+        `Signing key ID '${newKeyId}' already exists and cannot be overwritten`,
+        "KEY_ID_ALREADY_EXISTS"
+      );
+    }
     const nextPair = this.keyProvider.rotateKey(newKeyId);
 
     await this.db.$transaction([
@@ -146,14 +165,8 @@ export class AuditService {
         where: { isActive: true },
         data: { isActive: false, rotatedAt: new Date() },
       }),
-      this.db.auditSigningKey.upsert({
-        where: { keyId: nextPair.keyId },
-        update: {
-          publicKeyPem: nextPair.publicKeyPem,
-          isActive: true,
-          rotatedAt: null,
-        },
-        create: {
+      this.db.auditSigningKey.create({
+        data: {
           keyId: nextPair.keyId,
           algorithm: nextPair.algorithm,
           publicKeyPem: nextPair.publicKeyPem,

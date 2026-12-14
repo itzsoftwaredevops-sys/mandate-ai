@@ -1,6 +1,6 @@
 {
   "name": "@mandate/agent-sdk",
-  "version": "0.2.0",
+  "version": "1.0.0-rc.1",
   "private": true,
   "description": "Typed TypeScript SDK for autonomous AI agents integrating with the MANDATE AI Action Gateway",
   "type": "module",

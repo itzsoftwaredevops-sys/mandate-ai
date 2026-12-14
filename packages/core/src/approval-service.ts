@@ -320,27 +320,31 @@ export class ApprovalService {
       throw new ConflictError("Action payload hash mismatch", "PAYLOAD_HASH_MISMATCH");
     }
 
-    // Verify bound policy version is still active & published
-    if (existing.policyId && existing.policyVersionId) {
-      const pol = await this.db.policy.findFirst({
-        where: { id: existing.policyId, organizationId: actor.organizationId },
-      });
-      const ver = await this.db.policyVersion.findFirst({
-        where: { id: existing.policyVersionId, organizationId: actor.organizationId },
-      });
-      if (
-        !pol ||
-        pol.status !== "ACTIVE" ||
-        !pol.isEnabled ||
-        !ver ||
-        ver.status !== "PUBLISHED" ||
-        !ver.isActive
-      ) {
-        throw new ConflictError(
-          "Bound policy version is no longer active; action must be re-evaluated",
-          "POLICY_CHANGED_SINCE_REQUEST"
-        );
-      }
+    // Verify full active published policy set has not drifted (catches newly activated DENY policies)
+    const currentActiveVersions = await this.db.policyVersion.findMany({
+      where: {
+        organizationId: actor.organizationId,
+        status: "PUBLISHED",
+        isActive: true,
+        policy: {
+          organizationId: actor.organizationId,
+          status: "ACTIVE",
+          isEnabled: true,
+        },
+      },
+      select: { id: true },
+    });
+    const currentSet = [...currentActiveVersions.map((v) => v.id)].sort();
+    const boundSet = [...existing.policyVersionIds].sort();
+    const policySetDrifted =
+      currentSet.length !== boundSet.length ||
+      currentSet.some((id, idx) => id !== boundSet[idx]);
+
+    if (policySetDrifted) {
+      throw new ConflictError(
+        "Active policy set changed since request creation; action must be re-evaluated",
+        "POLICY_CHANGED_SINCE_REQUEST"
+      );
     }
 
     const decisionEvidenceHash = hashCanonicalPayload({
@@ -381,7 +385,7 @@ export class ApprovalService {
         );
       }
 
-      await tx.actionRequest.updateMany({
+      const actionUpdate = await tx.actionRequest.updateMany({
         where: {
           id: existing.actionRequestId,
           organizationId: actor.organizationId,
@@ -391,6 +395,12 @@ export class ApprovalService {
           status: "APPROVED",
         },
       });
+      if (actionUpdate.count !== 1) {
+        throw new ConflictError(
+          "Associated action request is no longer awaiting approval",
+          "ACTION_NOT_AWAITING_APPROVAL"
+        );
+      }
 
       return tx.approvalRequest.findUniqueOrThrow({ where: { id: existing.id } });
     });

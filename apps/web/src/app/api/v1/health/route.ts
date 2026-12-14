@@ -5,6 +5,7 @@ export async function GET() {
     {
       status: "ok",
       service: "mandate-ai-control-plane",
+      version: "1.0.0-rc.1",
       apiVersion: "v1",
       timestamp: new Date().toISOString(),
     },

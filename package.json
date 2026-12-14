@@ -1,6 +1,6 @@
 {
   "name": "mandate-ai",
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
   "private": true,
   "description": "MANDATE AI — The Trust & Control Plane for Autonomous AI Agents",
   "workspaces": [

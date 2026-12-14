@@ -354,7 +354,7 @@ export class ArenaService {
   }
 
   async runScenario(actor: AuthenticatedHuman, rawInput: unknown) {
-    assertPermission(actor.role, "policy:read");
+    assertPermission(actor.role, "policy:write");
     const { scenarioId } = RunArenaScenarioRequestSchema.parse(rawInput);
     const scenario = ARENA_SCENARIOS.find((s) => s.id === scenarioId);
     if (!scenario) {

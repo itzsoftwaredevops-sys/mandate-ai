@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { LoginRequestSchema } from "@mandate/shared-types";
 import {
+  enforceAuthRateLimit,
   getIdentityService,
   handleApiError,
   parseJsonBody,
@@ -9,6 +10,7 @@ import {
 
 export async function POST(request: NextRequest) {
   try {
+    enforceAuthRateLimit(request, "login");
     const body = LoginRequestSchema.parse(await parseJsonBody(request));
     const result = await getIdentityService().loginUser(body);
 

@@ -114,7 +114,8 @@ export function redactSensitivePatterns(input: string): string {
     .replace(/\bBearer\s+[a-zA-Z0-9._-]{10,}\b/gi, "Bearer [REDACTED_TOKEN]")
     .replace(/\bscrypt\$[a-f0-9]+\$[a-f0-9]+\b/gi, "[REDACTED_HASH]")
     .replace(/\bv1\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_SESSION_TOKEN]")
-    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[REDACTED_API_KEY]");
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED_JWT]")
+    .replace(/\b(?:AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[0-9A-Za-z]{20,}|sk-[0-9A-Za-z]{20,})\b/g, "[REDACTED_API_KEY]");
 }
 
 export function sanitizeModelText(input: string): string {
@@ -130,7 +131,9 @@ export function sanitizeExplanationContext(
 ): Record<string, unknown> {
   const cleanStr = (v?: string | null, max = 300): string | null => {
     if (!v) return null;
-    return redactSensitivePatterns(v).slice(0, max);
+    return redactSensitivePatterns(v)
+      .replace(/<\/?UNTRUSTED_CONTEXT_DATA>/gi, "[DELIMITER_STRIPPED]")
+      .slice(0, max);
   };
 
   return {

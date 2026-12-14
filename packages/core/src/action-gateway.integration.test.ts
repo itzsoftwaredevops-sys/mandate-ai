@@ -79,6 +79,8 @@ describe.skipIf(!hasDb)("ActionGateway + PostgreSQL live integration tests (Phas
         "create_support_ticket",
         "update_customer_status",
         "simulate_payment",
+        "test_timeout_tool",
+        "test_failing_tool",
       ],
       rateLimitPerMinute: 60,
       dailyQuota: 1000,

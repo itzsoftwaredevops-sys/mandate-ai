@@ -35,8 +35,12 @@ export function getPolicyService(): PolicyService {
   return new PolicyService(prisma);
 }
 
+let sharedActionGateway: ActionGateway | null = null;
 export function getActionGateway(): ActionGateway {
-  return new ActionGateway(prisma);
+  if (!sharedActionGateway) {
+    sharedActionGateway = new ActionGateway(prisma);
+  }
+  return sharedActionGateway;
 }
 
 export function getApprovalService(): ApprovalService {
@@ -47,8 +51,12 @@ export function getAuditService(): AuditService {
   return new AuditService(prisma);
 }
 
+let sharedRiskAndExplanationService: RiskAndExplanationService | null = null;
 export function getRiskAndExplanationService(): RiskAndExplanationService {
-  return new RiskAndExplanationService(prisma);
+  if (!sharedRiskAndExplanationService) {
+    sharedRiskAndExplanationService = new RiskAndExplanationService(prisma);
+  }
+  return sharedRiskAndExplanationService;
 }
 
 export function getDashboardService(): DashboardService {
@@ -61,6 +69,33 @@ export function getArenaService(): ArenaService {
     sharedArenaService = new ArenaService(prisma);
   }
   return sharedArenaService;
+}
+
+const authRateWindows = new Map<string, number[]>();
+
+export function enforceAuthRateLimit(
+  request: NextRequest,
+  bucket: string,
+  maxPerMinute = 20
+): void {
+  const ip =
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    request.headers.get("x-real-ip") ??
+    "local";
+  const key = `${bucket}:${ip}`;
+  const now = Date.now();
+  const cutoff = now - 60_000;
+  const timestamps = (authRateWindows.get(key) ?? []).filter((t) => t > cutoff);
+  if (timestamps.length >= maxPerMinute) {
+    authRateWindows.set(key, timestamps);
+    throw new MandateError(
+      429,
+      "AUTH_RATE_LIMITED",
+      "Too many authentication attempts. Please retry shortly."
+    );
+  }
+  timestamps.push(now);
+  authRateWindows.set(key, timestamps);
 }
 
 export async function requireHumanOrAgent(
@@ -120,16 +155,16 @@ export function assertSameOriginForCookieAuth(request: NextRequest): void {
 }
 
 export async function requireHumanSession(request: NextRequest): Promise<AuthenticatedHuman> {
-  const cookieToken = request.cookies.get(MANDATE_SESSION_COOKIE)?.value;
   const bearerToken = extractBearerToken(request);
-  if (cookieToken && !bearerToken) {
-    assertSameOriginForCookieAuth(request);
+  if (bearerToken) {
+    return getIdentityService().resolveSession(bearerToken);
   }
-  const token = cookieToken ?? bearerToken;
-  if (!token) {
+  const cookieToken = request.cookies.get(MANDATE_SESSION_COOKIE)?.value;
+  if (!cookieToken) {
     throw new UnauthorizedError("Authentication required");
   }
-  return getIdentityService().resolveSession(token);
+  assertSameOriginForCookieAuth(request);
+  return getIdentityService().resolveSession(cookieToken);
 }
 
 export async function requireAgentAuth(request: NextRequest): Promise<AuthenticatedAgent> {
