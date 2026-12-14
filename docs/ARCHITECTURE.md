@@ -65,7 +65,13 @@ Every agent action request enters `POST /api/v1/actions/execute` and passes thro
 - Every evaluation via `POST /api/v1/policies/evaluate` persists an `Evaluation` record (decision, matched rules, trace, context hash, advisory risk metadata) and appends a hash-chained `AuditEvent` via `appendAuditEvent`.
 - See [POLICY_ENGINE.md](POLICY_ENGINE.md) for the full DSL schema, operators, precedence rules, and API examples.
 
-## 6. Dependency Selection Rationale
+## 6. Phase 3 Action Gateway & Sandbox Execution Boundary
+
+- All agent tool executions pass through `ActionGateway` (`packages/core/src/action-gateway.ts`) behind `POST /api/v1/actions/execute`.
+- The gateway authenticates the agent token, validates strict payload safety (<= 64 KB, depth <= 10, no prototype pollution), enforces DB-backed idempotency on `(organizationId, agentId, idempotencyKey)` + canonical `payloadHash`, evaluates active published policies deterministically (failing closed on missing policy or evaluation error), and executes only explicitly registered handlers in `SandboxToolRegistry` (`packages/core/src/sandbox-tools.ts`) with bounded timeouts.
+- See [ACTION_GATEWAY.md](ACTION_GATEWAY.md) and [API.md](API.md) for full lifecycle, idempotency, and endpoint details.
+
+## 7. Dependency Selection Rationale
 
 | Concern | Choice | Rationale |
 | --- | --- | --- |

@@ -40,13 +40,19 @@ enum PolicyVersionStatus {
 }
 
 enum ActionStatus {
+  RECEIVED
+  VALIDATING
+  EVALUATING
   PENDING_EVALUATION
   DENIED
+  REQUIRES_APPROVAL
   AWAITING_APPROVAL
   APPROVED
   REJECTED
   EXPIRED
+  EXECUTING
   EXECUTED
+  FAILED
   EXECUTION_FAILED
 }
 
@@ -257,18 +263,24 @@ model PolicyVersion {
 }
 
 model ActionRequest {
-  id             String       @id @default(cuid())
-  organizationId String       @map("organization_id")
-  agentId        String       @map("agent_id")
-  toolId         String?      @map("tool_id")
-  toolSlug       String       @map("tool_slug")
-  idempotencyKey String       @map("idempotency_key")
-  parametersJson Json         @map("parameters_json")
-  contextJson    Json?        @map("context_json")
-  payloadHash    String       @map("payload_hash")
-  status         ActionStatus @default(PENDING_EVALUATION)
-  createdAt      DateTime     @default(now()) @map("created_at")
-  updatedAt      DateTime     @updatedAt @map("updated_at")
+  id              String          @id @default(cuid())
+  organizationId  String          @map("organization_id")
+  agentId         String          @map("agent_id")
+  toolId          String?         @map("tool_id")
+  toolSlug        String          @map("tool_slug")
+  actionName      String          @default("execute") @map("action_name")
+  idempotencyKey  String          @map("idempotency_key")
+  correlationId   String?         @map("correlation_id")
+  parametersJson  Json            @map("parameters_json")
+  contextJson     Json?           @map("context_json")
+  payloadHash     String          @map("payload_hash")
+  status          ActionStatus    @default(PENDING_EVALUATION)
+  policyId        String?         @map("policy_id")
+  policyVersionId String?         @map("policy_version_id")
+  decision        PolicyDecision?
+  decisionReason  String?         @map("decision_reason")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
 
   organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   agent            Agent             @relation(fields: [agentId], references: [id], onDelete: Cascade)
@@ -366,7 +378,11 @@ model ExecutionRecord {
   status          ExecutionStatus
   sandboxTool     String          @map("sandbox_tool")
   outputJson      Json?           @map("output_json")
+  outputSummary   String?         @map("output_summary")
+  errorCode       String?         @map("error_code")
   errorMessage    String?         @map("error_message")
+  startedAt       DateTime        @default(now()) @map("started_at")
+  completedAt     DateTime?       @map("completed_at")
   durationMs      Int             @default(0) @map("duration_ms")
   executedAt      DateTime        @default(now()) @map("executed_at")
 

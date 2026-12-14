@@ -7,4 +7,6 @@ export * from "./identity-store";
 export * from "./identity-service";
 export * from "./audit-writer";
 export * from "./policy-service";
+export * from "./sandbox-tools";
+export * from "./action-gateway";
 export { prisma } from "./db";

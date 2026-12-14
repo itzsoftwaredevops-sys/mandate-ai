@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import {
+  ActionGateway,
   ForbiddenError,
   IdentityService,
   MANDATE_SESSION_COOKIE,
@@ -27,6 +28,23 @@ export function getIdentityService(): IdentityService {
 
 export function getPolicyService(): PolicyService {
   return new PolicyService(prisma);
+}
+
+export function getActionGateway(): ActionGateway {
+  return new ActionGateway(prisma);
+}
+
+export async function requireHumanOrAgent(
+  request: NextRequest
+): Promise<
+  | { kind: "human"; human: AuthenticatedHuman }
+  | { kind: "agent"; agent: AuthenticatedAgent }
+> {
+  const bearer = extractBearerToken(request);
+  if (bearer && bearer.startsWith("mdt_ag_")) {
+    return { kind: "agent", agent: await requireAgentAuth(request) };
+  }
+  return { kind: "human", human: await requireHumanSession(request) };
 }
 
 export function extractBearerToken(request: NextRequest): string | null {

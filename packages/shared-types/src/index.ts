@@ -2,3 +2,4 @@ export * from "./canonical";
 export * from "./schemas";
 export * from "./identity";
 export * from "./policy";
+export * from "./actions";
