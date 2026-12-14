@@ -66,6 +66,18 @@ export interface IdentityStore {
   findUserByEmail(email: string): Promise<UserRecord | null>;
   findUserById(id: string): Promise<UserRecord | null>;
   createUser(input: { email: string; name: string; passwordHash: string }): Promise<UserRecord>;
+  createUserWithOrganization(input: {
+    email: string;
+    name: string;
+    passwordHash: string;
+    organizationName: string;
+    organizationSlug: string;
+  }): Promise<{ user: UserRecord; organization: OrganizationRecord }>;
+  createOrganizationWithOwner(input: {
+    userId: string;
+    name: string;
+    slug: string;
+  }): Promise<OrganizationRecord>;
 
   findOrganizationById(id: string): Promise<OrganizationRecord | null>;
   findOrganizationBySlug(slug: string): Promise<OrganizationRecord | null>;
@@ -161,6 +173,58 @@ export class PrismaIdentityStore implements IdentityStore {
 
   createUser(input: { email: string; name: string; passwordHash: string }): Promise<UserRecord> {
     return this.db.user.create({ data: input });
+  }
+
+  async createUserWithOrganization(input: {
+    email: string;
+    name: string;
+    passwordHash: string;
+    organizationName: string;
+    organizationSlug: string;
+  }): Promise<{ user: UserRecord; organization: OrganizationRecord }> {
+    return this.db.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email: input.email,
+          name: input.name,
+          passwordHash: input.passwordHash,
+        },
+      });
+      const organization = await tx.organization.create({
+        data: {
+          name: input.organizationName,
+          slug: input.organizationSlug,
+        },
+      });
+      await tx.membership.create({
+        data: {
+          organizationId: organization.id,
+          userId: user.id,
+          role: "OWNER",
+        },
+      });
+      return { user, organization };
+    });
+  }
+
+  async createOrganizationWithOwner(input: {
+    userId: string;
+    name: string;
+    slug: string;
+  }): Promise<OrganizationRecord> {
+    return this.db.$transaction(async (tx) => {
+      const organization = await tx.organization.create({
+        data: { name: input.name, slug: input.slug },
+      });
+      await tx.membership.create({
+        data: {
+          organizationId: organization.id,
+          userId: input.userId,
+          role: "OWNER",
+        },
+      });
+      return organization;
+    });
   }
 
   findOrganizationById(id: string): Promise<OrganizationRecord | null> {
@@ -445,6 +509,47 @@ export class InMemoryIdentityStore implements IdentityStore {
     };
     this.users.set(rec.id, rec);
     return rec;
+  }
+
+  async createUserWithOrganization(input: {
+    email: string;
+    name: string;
+    passwordHash: string;
+    organizationName: string;
+    organizationSlug: string;
+  }): Promise<{ user: UserRecord; organization: OrganizationRecord }> {
+    const user = await this.createUser({
+      email: input.email,
+      name: input.name,
+      passwordHash: input.passwordHash,
+    });
+    const organization = await this.createOrganization({
+      name: input.organizationName,
+      slug: input.organizationSlug,
+    });
+    await this.createMembership({
+      organizationId: organization.id,
+      userId: user.id,
+      role: "OWNER",
+    });
+    return { user, organization };
+  }
+
+  async createOrganizationWithOwner(input: {
+    userId: string;
+    name: string;
+    slug: string;
+  }): Promise<OrganizationRecord> {
+    const organization = await this.createOrganization({
+      name: input.name,
+      slug: input.slug,
+    });
+    await this.createMembership({
+      organizationId: organization.id,
+      userId: input.userId,
+      role: "OWNER",
+    });
+    return organization;
   }
 
   async findOrganizationById(id: string): Promise<OrganizationRecord | null> {

@@ -32,6 +32,9 @@ import { assertCanManageRole, assertPermission } from "./rbac";
 import { createSessionToken, verifySessionToken } from "./session";
 
 const AGENT_TOKEN_PREFIX = "mdt_ag";
+// Precomputed dummy scrypt hash used when a login email does not exist to equalize timing.
+const DUMMY_PASSWORD_HASH =
+  "scrypt$00000000000000000000000000000000$" + "0".repeat(128);
 
 export interface AuthenticatedHuman {
   userId: string;
@@ -119,19 +122,12 @@ export class IdentityService {
     }
 
     const passwordHash = hashSecret(input.password);
-    const user = await this.store.createUser({
+    const { user, organization } = await this.store.createUserWithOrganization({
       email: input.email,
       name: input.name,
       passwordHash,
-    });
-    const organization = await this.store.createOrganization({
-      name: orgName,
-      slug: orgSlug,
-    });
-    await this.store.createMembership({
-      organizationId: organization.id,
-      userId: user.id,
-      role: "OWNER",
+      organizationName: orgName,
+      organizationSlug: orgSlug,
     });
 
     const sessionToken = createSessionToken(
@@ -156,7 +152,8 @@ export class IdentityService {
     const input = LoginRequestSchema.parse(rawInput);
     const user = await this.store.findUserByEmail(input.email);
 
-    if (!user || !user.isActive || !verifySecret(input.password, user.passwordHash)) {
+    const passwordValid = verifySecret(input.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !user.isActive || !passwordValid) {
       throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
     }
 
@@ -229,11 +226,10 @@ export class IdentityService {
     if (existing) {
       throw new ConflictError("Organization slug already exists", "ORG_SLUG_EXISTS");
     }
-    const organization = await this.store.createOrganization(input);
-    await this.store.createMembership({
-      organizationId: organization.id,
+    const organization = await this.store.createOrganizationWithOwner({
       userId: actor.userId,
-      role: "OWNER",
+      name: input.name,
+      slug: input.slug,
     });
     return { organization, role: "OWNER" };
   }

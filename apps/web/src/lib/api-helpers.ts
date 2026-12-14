@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import {
+  ForbiddenError,
   IdentityService,
   MANDATE_SESSION_COOKIE,
   MandateError,
@@ -30,9 +31,48 @@ export function extractBearerToken(request: NextRequest): string | null {
   return match?.[1]?.trim() ?? null;
 }
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * Enforces same-origin CSRF protection for cookie-authenticated state-changing requests.
+ */
+export function assertSameOriginForCookieAuth(request: NextRequest): void {
+  if (!MUTATING_METHODS.has(request.method.toUpperCase())) {
+    return;
+  }
+  const originHeader = request.headers.get("origin");
+  if (!originHeader) {
+    return;
+  }
+  let originHost: string;
+  try {
+    originHost = new URL(originHeader).host;
+  } catch {
+    throw new ForbiddenError("Invalid Origin header", "CSRF_ORIGIN_MISMATCH");
+  }
+
+  const requestHost = request.headers.get("host");
+  const allowedHosts = new Set<string>();
+  if (requestHost) allowedHosts.add(requestHost);
+  if (process.env.NEXT_PUBLIC_APP_URL) {
+    try {
+      allowedHosts.add(new URL(process.env.NEXT_PUBLIC_APP_URL).host);
+    } catch {
+      // Ignore malformed env URL
+    }
+  }
+
+  if (allowedHosts.size > 0 && !allowedHosts.has(originHost)) {
+    throw new ForbiddenError("Cross-origin state-changing request rejected", "CSRF_ORIGIN_MISMATCH");
+  }
+}
+
 export async function requireHumanSession(request: NextRequest): Promise<AuthenticatedHuman> {
   const cookieToken = request.cookies.get(MANDATE_SESSION_COOKIE)?.value;
   const bearerToken = extractBearerToken(request);
+  if (cookieToken && !bearerToken) {
+    assertSameOriginForCookieAuth(request);
+  }
   const token = cookieToken ?? bearerToken;
   if (!token) {
     throw new UnauthorizedError("Authentication required");

@@ -3,6 +3,7 @@ import { RotateAgentCredentialRequestSchema } from "@mandate/shared-types";
 import {
   getIdentityService,
   handleApiError,
+  parseJsonBody,
   requireHumanSession,
 } from "@/lib/api-helpers";
 
@@ -17,7 +18,7 @@ export async function POST(
     let rawBody: unknown = {};
     const contentLength = request.headers.get("content-length");
     if (contentLength && contentLength !== "0") {
-      rawBody = await request.json();
+      rawBody = await parseJsonBody(request);
     }
     const body = RotateAgentCredentialRequestSchema.parse(rawBody);
 
