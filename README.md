@@ -1,97 +1,169 @@
-# MANDATE AI (`v1.0.0-rc.1`)
+# MANDATE AI (`v1.0.0-rc.2`)
 
-**The Trust & Control Plane for Autonomous AI Agents.**  
-*Every AI action must earn permission.*
+**MANDATE AI — The Trust & Control Plane for Autonomous AI Agents.**  
+**Every AI action must earn permission.**
 
----
+MANDATE AI places a deterministic authorization and enforcement layer between autonomous AI agents and the tools they use. It authenticates agents, evaluates proposed actions against organizational policies, blocks unauthorized requests, routes sensitive operations through human approval, executes approved actions through a controlled gateway, and records tamper-evident audit evidence.
 
-## 1. What MANDATE AI Is & The Problem It Solves
-
-Autonomous AI agents invoke tools—database queries, CRM exports, support tickets, and financial transfers—at machine speed. Prompt instructions alone are not a security boundary: prompt injection, hallucinated parameters, over-privileged credentials, or runaway loops can trigger irreversible actions.
-
-**MANDATE AI** sits between autonomous AI agents and their tools as a deterministic **Trust & Control Plane** that:
-1. Authenticates agents using salted, revocable credentials (`mdt_ag_*`).
-2. Evaluates every proposed action through a **deterministic constrained JSON policy engine** (deny-by-default; explicit `DENY` always wins; AI never authorizes its own actions).
-3. Calculates transparent, reproducible **0–100 deterministic risk scores**.
-4. Enforces **cryptographically bound human-in-the-loop approvals** (bound to tenant, agent, tool, canonical SHA-256 payload hash, active policy set, and live expiry).
-5. Executes only explicitly registered **synthetic sandbox tools** through the `ActionGateway` with DB-backed idempotency and rate limits.
-6. Records **append-only SHA-256 hash-chained audit events** anchored by **Ed25519 signed checkpoints** verifiable completely offline.
-7. Optionally explains decisions using **Gemini (`@google/genai`) strictly as an advisory layer**.
+> **Why It Matters:** Prompt instructions are probabilistic and passive monitoring only reports damage after execution. MANDATE AI's core innovation is **fail-closed execution enforcement** — separating intelligence from authority so an AI model can never approve or override its own attack.
 
 ---
 
-## 2. Architecture & Stack
+## 1. The Problem & Key Differentiators
 
-Modular monolith using npm workspaces:
-- `apps/web` — Next.js 15 App Router UI (`/dashboard`, `/arena`, `/agents`, `/policies`, `/approvals`, `/actions`, `/audit`, `/login`) + 50 versioned `/api/v1/*` endpoints
-- `packages/shared-types` — Strict Zod schemas and deterministic canonical JSON / SHA-256 helpers
-- `packages/core` — Prisma PostgreSQL 16/19 schema (5 additive migrations), `IdentityService`, `PolicyService`, `ActionGateway`, `SandboxToolRegistry`, `ApprovalService`, `AuditService`, `GeminiAdvisorService`, `DashboardService`, `ArenaService`
-- `packages/policy-engine` — Pure deterministic policy DSL validator & evaluator (zero `eval`/JS execution)
-- `packages/risk-engine` — Pure 0–100 weighted risk engine with conservative missing-factor fallbacks
+Autonomous AI agents increasingly call state-changing tools — reading customer records, updating accounts, and initiating payments. Static API keys and system prompts fail under indirect prompt injection, parameter tampering, and replay attacks.
+
+**What Makes MANDATE AI Different:**
+- **Deterministic Enforcement (Not Monitoring Alone):** A pure `< 1 ms` JSON DSL policy engine (`EXPLICIT_DENY > REQUIRE_APPROVAL > EXPLICIT_ALLOW > DEFAULT_DENY`) with zero `eval()`/`Function()` is the sole authorization authority.
+- **Strict AI Authority Boundary:** Google Gemini (`@google/genai`) is strictly an optional **advisory** layer for human-readable explanations — it never grants, denies, or overrides permissions, and degrades cleanly to `UNAVAILABLE` if offline or unconfigured.
+- **Payload-Hash & Policy-Drift-Bound Human Approvals:** Sensitive actions pause in `PENDING` (`0` executions) until an authorized human approves. Approvals cryptographically bind tenant, agent, tool, canonical SHA-256 `payloadHash`, expiry, and the **full active policy set** (even activating a new emergency `DENY` policy invalidates stale approvals).
+- **Live Adversarial Proof (MANDATE Arena):** Ten real attack scenarios execute against the actual Action Gateway and PostgreSQL database, proving `0` unauthorized tool handler invocations.
+- **Offline-Verifiable Cryptographic Audit:** Append-only per-tenant SHA-256 hash chains anchored by Ed25519 signed checkpoints, verifiable offline via CLI with zero database or private-key access.
+
+---
+
+## 2. Architecture Overview
+
+```text
+AI Agent (@mandate/agent-sdk)
+  -> Bounded HTTP Ingress (256 KiB UTF-8 stream cap + Zod 4.6.7)
+  -> Agent Auth (async scrypt + revocable mdt_ag_* credentials)
+  -> ActionGateway (tenant scope + allowedToolSlugs + dbTool.isEnabled + rate limit)
+  -> Deterministic Policy Engine (< 1 ms) + Deterministic Risk Engine (0-100)
+  -> [DENY: fail closed] | [REQUIRE_APPROVAL: hash-bound human approval] | [ALLOW: atomic idempotent sandbox execution]
+  -> SHA-256 Hash-Chained Audit + Ed25519 Signed Checkpoints (offline CLI verifiable)
+  -> Optional Advisory Gemini Explanation (non-authoritative)
+```
+
+**Modular Monolith (`npm workspaces`):**
+- `apps/web` — Next.js 15 App Router UI (`/`, `/login`, `/dashboard`, `/agents`, `/policies`, `/actions`, `/approvals`, `/approvals/[approvalId]`, `/arena`, `/audit`) + 50 versioned `/api/v1/*` endpoints
+- `packages/core` — PostgreSQL + Prisma schema (**6 additive migrations**), `IdentityService`, `PolicyService`, `ActionGateway`, `SandboxToolRegistry`, `ApprovalService`, `AuditService`, `GeminiAdvisorService`, `DashboardService`, `ArenaService`, `RateLimitStore`
+- `packages/policy-engine` — Pure deterministic policy DSL validator & evaluator
+- `packages/risk-engine` — Pure 0–100 weighted risk calculator with conservative missing-factor fallbacks
 - `packages/audit-engine` — SHA-256 hash chain, Ed25519 checkpoint signing/verification, and offline CLI verifier
-- `packages/agent-sdk` — Buildable TypeScript SDK (`MandateClient`) with typed errors, credential redaction, and safe idempotent retries
+- `packages/agent-sdk` — Buildable TypeScript SDK (`@mandate/agent-sdk@1.0.0-rc.2`, `MandateClient`) with typed outcomes, credential redaction, and safe idempotent recovery
+- `packages/shared-types` — Strict Zod `4.6.7` schemas and deterministic canonical JSON / SHA-256 helpers
 - `packages/test-fixtures` — Shared deterministic demo policy and scenario fixtures
 
 ---
 
-## 3. Local Setup & Environment Configuration
+## 3. Implemented Capabilities (`v1.0.0-rc.2`)
 
-1. **Prerequisites:** Node.js >= 20, npm >= 10, local PostgreSQL (16+ or Docker `docker compose up -d`).
-2. **Environment:**
+- **Agent Identity & Tenancy:** Multi-tenant organizations, server-side RBAC (`OWNER`, `ADMIN`, `APPROVER`, `ANALYST`, `VIEWER`), DB-backed revocable `v2` human sessions (`user_sessions` storing SHA-256 `tokenHash`, `Cache-Control: no-store`), and revocable/rotatable `mdt_ag_*` agent credentials hashed with async `node:crypto` `scrypt`.
+- **Policy & Risk Intelligence:** Versioned, immutable published JSON policies with atomic activation; transparent 0–100 risk scoring (separated from authorization); optional Gemini advisory explanations with secret redaction and delimiter-breakout stripping.
+- **Action Gateway & Approvals:** Bounded `256 KiB` stream-reading HTTP JSON parser (`413`/`415`/`400`, `0` route bypasses), per-agent tool allowlists and rate limits, atomic PostgreSQL idempotency and single-use `APPROVED -> CONSUMED` approval consumption, and 6 synthetic in-process sandbox tools.
+- **Cryptographic Audit & Arena:** SHA-256 hash chain, Ed25519 signed checkpoints with key rotation, offline verification CLI (`npm run audit:verify-file`), and 10 live adversarial scenarios in MANDATE Arena.
+
+---
+
+## 4. Security Model & Hardening Highlights (`v1.0.0-rc.2`)
+
+- **Revocable Human Sessions (`F-11`):** Persisted SHA-256 session-token hashes in `user_sessions`; `POST /api/v1/auth/logout` revokes sessions server-side (`401 SESSION_REVOKED` on replay); legacy `v1` stateless tokens are invalidated.
+- **Bounded Request Ingress (`F-14`):** Shared `readBoundedUtf8Body()` enforces a `256 KiB` UTF-8 byte ceiling with early stream cancellation across all JSON routes (`0` direct `request.json()` bypasses).
+- **Async KDF (`F-12`):** Password and agent credential hashing/verification use non-blocking `crypto.scrypt` with constant-time comparison.
+- **Upgraded Validation (`DEP-01`):** `zod@4.6.7` deduped across all 6 workspaces (`0` runtime-reachable production advisories in `npm audit --omit=dev`).
+- **Gateway & Auth Protections (`F-04`/`F-05`/`F-07`):** Singleton service lifecycles, HTTP security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `CSP frame-ancestors 'none'`), and per-IP authentication rate limiting (`429 AUTH_RATE_LIMITED` + `Retry-After`).
+
+---
+
+## 5. Local Installation & Environment Setup
+
+### Prerequisites
+- Node.js `>= 20` (verified on `v24.19.0`), npm `>= 10` (verified on `11.17.0`), PostgreSQL `16+` (verified on PostgreSQL `19.0` locally), and Chrome/Chromium (optional, for Playwright E2E).
+
+### Environment Configuration
+1. Copy the example environment file (never commit `.env` or real secrets):
    ```bash
    cp .env.example .env
    ```
-   Configure `DATABASE_URL`, `AUTH_SESSION_SECRET` (>= 32 chars), and `AUDIT_CHECKPOINT_HMAC_SECRET`.
-   - `GEMINI_API_KEY` is **optional** (the platform works completely without it; advisory explanations degrade cleanly to `UNAVAILABLE`).
-   - Ed25519 audit signing keys can be supplied via `AUDIT_ED25519_PRIVATE_KEY_PEM` / `AUDIT_ED25519_PUBLIC_KEY_PEM` or auto-generated locally in `.mandate-keys/` (gitignored).
-3. **Install & Initialize Database:**
-   ```bash
-   npm install
-   npm run db:generate
-   npx prisma migrate deploy --schema=packages/core/prisma/schema.prisma
-   npm run db:seed
-   ```
-4. **Run Tests & Quality Gates:**
-   ```bash
-   npm run db:validate
-   npm run test
-   npm run typecheck
-   npm run lint
-   npm run build
-   ```
-5. **Run the Application:**
-   ```bash
-   npm run dev
-   ```
-   Open `http://localhost:3000/login` (demo credentials documented in [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md)).
+2. Configure your local `.env` using the placeholders in `.env.example`:
+   - `DATABASE_URL` — Local PostgreSQL connection URL (use a dedicated local database, e.g., `mandate_ai_demo`).
+   - `AUTH_SESSION_SECRET` — Random server-side secret (`>= 32` characters).
+   - `AUDIT_CHECKPOINT_HMAC_SECRET` — Random server-side secret for legacy HMAC metadata.
+   - `GEMINI_API_KEY` — **Optional.** Core authorization, approvals, Arena, and audit run 100% locally without it.
+   - Ed25519 keys are auto-generated in gitignored `.mandate-keys/` for local development unless supplied via `AUDIT_ED25519_PRIVATE_KEY_PEM` / `AUDIT_ED25519_PUBLIC_KEY_PEM`.
+
+### Install, Migrate & Seed
+```bash
+npm install
+npm run db:generate
+npx prisma migrate deploy --schema=packages/core/prisma/schema.prisma
+npm run db:seed
+```
+
+### Run Locally (Development or Production Build)
+```bash
+# Development server
+npm run dev
+
+# Or production build + local production server
+npm run build
+npm run start --workspace=@mandate/web -- -p 3000 -H 127.0.0.1
+```
+Open `http://127.0.0.1:3000/login` (seeded local workspace `acme-ai-ops` accounts and walkthrough are documented in [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md)).
 
 ---
 
-## 4. Running MANDATE Arena, SDK & Offline Audit Verification
+## 6. Testing, Verification & Reproducible Demo
 
-- **MANDATE Arena:** Sign in and open `http://localhost:3000/arena` to execute 10 live adversarial scenarios (unauthorized DB deletion, simulated high-value payment, restricted PII export, prompt injection, replay/payload swap, privilege escalation, human approval challenge, revoked credential, policy drift, and audit tampering).
-- **Developer SDK:** See [packages/agent-sdk/README.md](packages/agent-sdk/README.md) and [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md).
-- **Offline Audit Verification (Zero DB / Zero Private Key):**
-  ```bash
-  npm run audit:verify-file -- ./mandate-audit-evidence.json
-  ```
+```bash
+npm run db:validate        # Validate Prisma schema
+npm run test               # 24 test files / 65 Vitest tests (incl. 8 live PostgreSQL suites + offline CLI)
+npm run typecheck          # Strict tsc --noEmit across all 8 workspaces
+npm run lint               # ESLint checks on @mandate/web
+npm run build              # Next.js 15 production build + @mandate/agent-sdk build
+npx playwright test        # 3 live Chrome E2E tests against production server
+npx tsx scripts/benchmark-rc2.ts   # Reproducible benchmarks on a disposable PostgreSQL DB
+npm run audit:verify-file -- ./mandate-audit-evidence.json   # Offline Ed25519 audit verification
+```
+
+**Locally Verified Evidence (`v1.0.0-rc.2`, commit `f5a2b05`):**
+- `65/65` Vitest tests passing (24 files), `3/3` Playwright Chrome E2E tests passing, `8/8` workspace typechecks passing, clean lint, clean production build, `10/10` live MANDATE Arena scenarios passing, and `0` errors across 9 disposable-DB benchmark metrics (`0.15 ms` p50 6-rule policy eval).
 
 ---
 
-## 5. Honest Security Limitations (`v1.0.0-rc.1`)
+## 7. Developer SDK Integration
 
-MANDATE AI `v1.0.0-rc.1` is a **locally verified release candidate**—not a publicly certified production deployment:
-- **Key Management:** Local `.mandate-keys/` Ed25519 storage is for development only; production requires KMS/HSM-backed signing and external WORM checkpoint anchoring.
-- **Sandbox Isolation:** Built-in tools run in-process on synthetic fixtures with bounded timeouts (no OS/container/Wasm isolation).
-- **Rate Limiting & Sessions:** Auth/agent/Arena/Gemini rate-limit windows are in-memory (single-node); stateless 12h sessions rely on cookie clearing on logout until backed by a server-side session store.
-- **Dependencies:** `npm audit --omit=dev` has 0 critical production advisories and known semver-major advisories in Next 15 / Zod 3 tracked for post-RC upgrade.
+Integrate autonomous agents with `@mandate/agent-sdk` (see [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md)):
 
-See [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md), [INDEPENDENT_VERIFICATION_REPORT.md](INDEPENDENT_VERIFICATION_REPORT.md), [PERFORMANCE_BENCHMARK_REPORT.md](PERFORMANCE_BENCHMARK_REPORT.md), and [PHASE_7_CLOSURE_REPORT.md](PHASE_7_CLOSURE_REPORT.md).
+```ts
+import { MandateClient } from "@mandate/agent-sdk";
 
+const mandate = new MandateClient({
+  baseUrl: process.env.MANDATE_BASE_URL!,
+  agentCredential: process.env.MANDATE_AGENT_CREDENTIAL!,
+});
 
-## Phase 7.2 Updates (`v1.0.0-rc.2`)
-- **Revocable Sessions (`F-11`):** Human sessions now persist SHA-256 `tokenHash` rows in `user_sessions` (migration `20261214074500_phase7_2_revocable_sessions`); `POST /api/v1/auth/logout` revokes sessions server-side and legacy `v1` tokens are invalidated.
-- **Global HTTP Request-Body Limit (`F-14`):** `parseJsonBody()` enforces a bounded `256 KiB` UTF-8 stream limit (`413 PAYLOAD_TOO_LARGE`, `415 UNSUPPORTED_MEDIA_TYPE`, `400 INVALID_JSON`).
-- **Zod 4.6.7 (`DEP-01`):** Upgraded `zod` across all 6 workspaces (`0` runtime-reachable advisories in `npm audit --omit=dev`).
-- **Async `scrypt` (`F-12`) & Provider Interfaces (`F-13`):** Password and credential hashing uses non-blocking `crypto.scrypt`; `RateLimitStore` interface added in `packages/core/src/rate-limit.ts`.
-- **Reproducible Benchmarks & Browser E2E (`F-16`):** Run `npx tsx scripts/benchmark-rc2.ts` and `npx playwright test`. See [PHASE_7_2_CLOSURE_REPORT.md](PHASE_7_2_CLOSURE_REPORT.md).
+const result = await mandate.execute({
+  tool: "create_support_ticket",
+  input: { subject: "Account review", priority: "MEDIUM" },
+  idempotencyKey: "ticket-2026-001",
+});
+// Typed outcomes: "EXECUTED" | "REQUIRES_APPROVAL" | "DENIED" | "FAILED"
+```
+
+---
+
+## 8. Known Limitations & Deferred Production Infrastructure
+
+MANDATE AI `v1.0.0-rc.2` is a **locally verified release candidate** — not third-party security certified or multi-node production load tested:
+- **Key Management & Immutability (`F-13a`, Deferred):** Local `.mandate-keys/` Ed25519 storage provides tamper evidence for local RC/demo use; production requires KMS/HSM-backed signing (`AuditKeyProvider`) and external WORM checkpoint anchoring.
+- **Distributed Rate Limiting (`F-13b`, Deferred):** Current rate limiters use bounded single-node in-memory counters (`InMemoryRateLimitStore`); multi-instance production requires a Redis or PostgreSQL `RateLimitStore`.
+- **Synthetic Sandbox Tools:** Built-in tools operate on isolated synthetic fixtures (no real financial transfers, live customer PII, or destructive production operations). Real connectors require isolated worker/container boundaries.
+- **Non-Runtime Dependency Advisories:** `npm audit --omit=dev` reports `0` critical and `0` runtime-reachable advisories; `5` high / `1` moderate build-time (`postcss` nested under Next 15) and CLI-only (`prisma`/`@prisma/config`) advisories are tracked for post-RC major upgrades.
+
+**Roadmap:** KMS/HSM `AuditKeyProvider` + WORM anchoring -> Redis/PostgreSQL `RateLimitStore` -> isolated real tool / MCP connectors -> Next.js 16 upgrade -> external security assessment.
+
+---
+
+## 9. Open-Source & AI-Assisted Development Credits
+
+- **Frameworks & Libraries:** Next.js, React, TypeScript, Tailwind CSS, Prisma ORM, PostgreSQL, Zod, Vitest, Playwright, and Node.js `crypto` (Ed25519, SHA-256, `scrypt`).
+- **Optional Runtime AI Integration:** Google Gemini API via `@google/genai` (strictly optional advisory explanations; never used for authorization).
+- **AI-Assisted Development Disclosure:** MANDATE AI was developed with the assistance of AI-powered software development tools (including Google Antigravity). The developer directed the architecture, implementation, testing, security review, and release process. Third-party AI services and open-source libraries are credited where applicable; no third-party provider endorses MANDATE AI.
+
+---
+
+## 10. License
+
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
