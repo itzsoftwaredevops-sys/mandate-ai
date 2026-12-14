@@ -6,7 +6,7 @@ import { ControlPlaneNav } from "@/components/control-plane-nav";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("approver@mandate.dev");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -44,7 +44,8 @@ export default function LoginPage() {
           </p>
           <h1 className="mt-2 text-xl font-semibold text-zinc-50">Sign in to MANDATE AI</h1>
           <p className="mt-1 text-xs text-zinc-400">
-            Session cookies are HttpOnly and bound to your verified organization membership.
+            Session cookies are HttpOnly and server-side revocable. Authentication and RBAC roles
+            are resolved exclusively server-side from your verified organization membership.
           </p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -56,6 +57,8 @@ export default function LoginPage() {
                 id="email"
                 type="email"
                 required
+                placeholder="operator@organization.com"
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="mt-1 w-full rounded border border-obsidian-700 bg-obsidian-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-mint-500 focus:outline-none"

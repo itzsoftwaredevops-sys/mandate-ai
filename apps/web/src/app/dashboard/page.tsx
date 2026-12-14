@@ -115,6 +115,14 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        <div className="mt-4 rounded-lg border border-obsidian-700 bg-obsidian-900/70 px-4 py-3">
+          <p className="font-mono text-[11px] text-zinc-400">
+            <span className="text-mint-400">ENFORCEMENT PIPELINE:</span> Agent Auth → Action Gateway
+            → Deterministic Policy → Risk Score → Human Approval (if required) → Sandbox Tool →
+            Ed25519 Audit
+          </p>
+        </div>
+
         {error && (
           <div
             role="alert"

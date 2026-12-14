@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ControlPlaneNav } from "@/components/control-plane-nav";
+import { formatArenaExecutionBadge } from "@/lib/arena-semantics";
 
 interface ArenaScenario {
   id: string;
@@ -200,9 +201,23 @@ export default function ArenaPage() {
                   EXPECTED: {latestResult.run.expectedOutcome} | ACTUAL:{" "}
                   {latestResult.run.actualOutcome}
                 </span>
-                <span className="rounded border border-obsidian-700 bg-obsidian-950 px-2.5 py-1 text-zinc-300">
-                  TOOL CALLS: {latestResult.run.toolInvocationCount}
-                </span>
+                {(() => {
+                  const badge = formatArenaExecutionBadge(
+                    latestResult.run.actualOutcome,
+                    latestResult.run.toolInvocationCount
+                  );
+                  const toneClass =
+                    badge.tone === "verified"
+                      ? "border-mint-500/50 bg-mint-500/10 text-mint-400"
+                      : badge.tone === "pending"
+                        ? "border-amber-400/50 bg-amber-400/10 text-amber-300"
+                        : badge.tone === "danger"
+                          ? "border-crimson-400/50 bg-crimson-400/10 text-crimson-400"
+                          : "border-obsidian-700 bg-obsidian-950 text-zinc-300";
+                  return (
+                    <span className={`rounded border px-2.5 py-1 ${toneClass}`}>{badge.label}</span>
+                  );
+                })()}
               </div>
             </div>
 
@@ -303,7 +318,7 @@ export default function ArenaPage() {
                     <th className="px-4 py-2.5">SCENARIO</th>
                     <th className="px-4 py-2.5">EXPECTED</th>
                     <th className="px-4 py-2.5">ACTUAL</th>
-                    <th className="px-4 py-2.5">TOOL CALLS</th>
+                    <th className="px-4 py-2.5">EXECUTION BOUNDARY</th>
                     <th className="px-4 py-2.5">DURATION</th>
                     <th className="px-4 py-2.5">RESULT</th>
                   </tr>
@@ -314,7 +329,9 @@ export default function ArenaPage() {
                       <td className="px-4 py-2 text-zinc-200">{r.scenarioTitle}</td>
                       <td className="px-4 py-2 text-zinc-400">{r.expectedOutcome}</td>
                       <td className="px-4 py-2 text-zinc-200">{r.actualOutcome}</td>
-                      <td className="px-4 py-2 text-zinc-300">{r.toolInvocationCount}</td>
+                      <td className="px-4 py-2 text-zinc-300">
+                        {formatArenaExecutionBadge(r.actualOutcome, r.toolInvocationCount).shortLabel}
+                      </td>
                       <td className="px-4 py-2 text-zinc-400">{r.durationMs}ms</td>
                       <td
                         className={`px-4 py-2 ${r.passed ? "text-mint-400" : "text-crimson-400"}`}
