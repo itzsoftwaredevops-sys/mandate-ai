@@ -5,6 +5,7 @@ import {
   IdentityService,
   MANDATE_SESSION_COOKIE,
   MandateError,
+  PolicyService,
   PrismaIdentityStore,
   UnauthorizedError,
   prisma,
@@ -22,6 +23,10 @@ function getSessionSecret(): string {
 
 export function getIdentityService(): IdentityService {
   return new IdentityService(new PrismaIdentityStore(prisma), getSessionSecret());
+}
+
+export function getPolicyService(): PolicyService {
+  return new PolicyService(prisma);
 }
 
 export function extractBearerToken(request: NextRequest): string | null {
@@ -111,6 +116,18 @@ export function clearSessionCookie(response: NextResponse): void {
 export async function parseJsonBody(request: NextRequest): Promise<unknown> {
   try {
     return await request.json();
+  } catch {
+    throw new MandateError(400, "INVALID_JSON", "Request body must be valid JSON");
+  }
+}
+
+export async function parseOptionalJsonBody(request: NextRequest): Promise<unknown> {
+  const text = await request.text();
+  if (!text.trim()) {
+    return {};
+  }
+  try {
+    return JSON.parse(text);
   } catch {
     throw new MandateError(400, "INVALID_JSON", "Request body must be valid JSON");
   }

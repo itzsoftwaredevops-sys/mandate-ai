@@ -1,26 +1,41 @@
+import { hashCanonicalPayload } from "@mandate/shared-types";
 import {
   type MatchedRuleResult,
   type PolicyCondition,
   type PolicyDocument,
-  PolicyDocumentSchema,
   type PolicyEvaluationInput,
   type PolicyEvaluationOutput,
+  type PolicyEvaluationTraceEntry,
+  validatePolicyDocument,
 } from "./schema";
 
 export interface VersionedPolicy {
   policyId: string;
+  policyStatus?: "DRAFT" | "ACTIVE" | "ARCHIVED";
   policyVersionId: string;
+  versionNumber?: number;
+  versionStatus?: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+  isActive?: boolean;
   document: PolicyDocument;
 }
+
+export interface EvaluatePoliciesOptions {
+  evaluatedAtIso?: string;
+}
+
+const FORBIDDEN_PATH_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
 function resolvePath(root: Record<string, unknown>, path: string): unknown {
   const parts = path.split(".");
   let current: unknown = root;
   for (const part of parts) {
+    if (FORBIDDEN_PATH_SEGMENTS.has(part)) {
+      return undefined;
+    }
     if (current === null || current === undefined || typeof current !== "object") {
       return undefined;
     }
-    if (part === "__proto__" || part === "constructor" || part === "prototype") {
+    if (!Object.prototype.hasOwnProperty.call(current, part)) {
       return undefined;
     }
     current = (current as Record<string, unknown>)[part];
@@ -30,63 +45,95 @@ function resolvePath(root: Record<string, unknown>, path: string): unknown {
 
 function evaluateCondition(condition: PolicyCondition, scope: Record<string, unknown>): boolean {
   const actual = resolvePath(scope, condition.field);
-  const expected = condition.value;
 
   switch (condition.operator) {
     case "exists":
-      return expected === false ? actual === undefined : actual !== undefined;
-    case "eq":
-      return actual === expected;
-    case "neq":
-      return actual !== expected;
-    case "gt":
-      return typeof actual === "number" && typeof expected === "number" && actual > expected;
-    case "gte":
-      return typeof actual === "number" && typeof expected === "number" && actual >= expected;
-    case "lt":
-      return typeof actual === "number" && typeof expected === "number" && actual < expected;
-    case "lte":
-      return typeof actual === "number" && typeof expected === "number" && actual <= expected;
+      return condition.value === false ? actual === undefined : actual !== undefined;
+    case "equals":
+      return actual === condition.value;
+    case "not_equals":
+      return actual !== condition.value;
+    case "greater_than":
+      return typeof actual === "number" && Number.isFinite(actual) && actual > condition.value;
+    case "greater_than_or_equal":
+      return typeof actual === "number" && Number.isFinite(actual) && actual >= condition.value;
+    case "less_than":
+      return typeof actual === "number" && Number.isFinite(actual) && actual < condition.value;
+    case "less_than_or_equal":
+      return typeof actual === "number" && Number.isFinite(actual) && actual <= condition.value;
     case "in":
-      return Array.isArray(expected) && expected.includes(actual as string | number | boolean);
+      return (
+        (typeof actual === "string" || typeof actual === "number" || typeof actual === "boolean") &&
+        condition.value.includes(actual)
+      );
     case "not_in":
-      return Array.isArray(expected) && !expected.includes(actual as string | number | boolean);
+      return (
+        (typeof actual === "string" || typeof actual === "number" || typeof actual === "boolean") &&
+        !condition.value.includes(actual)
+      );
     case "contains":
-      if (typeof actual === "string" && typeof expected === "string") {
-        return actual.toLowerCase().includes(expected.toLowerCase());
+      if (typeof actual === "string" && typeof condition.value === "string") {
+        return actual.toLowerCase().includes(condition.value.toLowerCase());
       }
       if (Array.isArray(actual)) {
-        return actual.includes(expected);
+        return actual.includes(condition.value);
       }
       return false;
-    case "starts_with":
-      return typeof actual === "string" && typeof expected === "string" && actual.startsWith(expected);
     default:
       return false;
   }
 }
 
-function matchesTool(ruleTools: string[], toolSlug: string): boolean {
-  return ruleTools.some((pattern) => {
+function matchesPattern(patterns: string[], candidate: string): boolean {
+  return patterns.some((pattern) => {
     if (pattern === "*") return true;
     if (pattern.endsWith(".*")) {
-      return toolSlug.startsWith(pattern.slice(0, -1));
+      return candidate.startsWith(pattern.slice(0, -1));
     }
-    return pattern === toolSlug;
+    if (pattern.endsWith(":*")) {
+      return candidate.startsWith(pattern.slice(0, -1));
+    }
+    return pattern === candidate;
   });
 }
 
+function isPolicyEligible(vp: VersionedPolicy): boolean {
+  const policyStatus = vp.policyStatus ?? "ACTIVE";
+  const versionStatus = vp.versionStatus ?? "PUBLISHED";
+  const isActive = vp.isActive ?? true;
+  return policyStatus === "ACTIVE" && versionStatus === "PUBLISHED" && isActive;
+}
+
 /**
- * Deterministic policy evaluator.
- * Precedence invariants:
- * 1. Explicit DENY always wins over REQUIRE_APPROVAL and ALLOW.
- * 2. REQUIRE_APPROVAL wins over ALLOW.
- * 3. Default deny when no rules match.
+ * Pure, deterministic policy evaluator.
+ *
+ * Security Precedence Invariants:
+ * 1. Unpublished or inactive policy versions cannot authorize actions.
+ * 2. Disabled rules are ignored.
+ * 3. Explicit DENY always overrides REQUIRE_APPROVAL and ALLOW regardless of priority.
+ * 4. REQUIRE_APPROVAL always overrides ALLOW regardless of priority.
+ * 5. ALLOW applies only when >= 1 applicable ALLOW rule matches and no DENY/REQUIRE_APPROVAL applies.
+ * 6. No matching rule results in DENY (deny-by-default).
  */
 export function evaluatePolicies(
   policies: VersionedPolicy[],
-  input: PolicyEvaluationInput
+  input: PolicyEvaluationInput,
+  options: EvaluatePoliciesOptions = {}
 ): PolicyEvaluationOutput {
+  const evaluatedAt = options.evaluatedAtIso ?? new Date().toISOString();
+  const contextHash = hashCanonicalPayload({
+    organizationId: input.organizationId ?? null,
+    agentId: input.agentId,
+    agentRoles: [...input.agentRoles].sort(),
+    toolSlug: input.toolSlug,
+    toolCategory: input.toolCategory ?? null,
+    action: input.action ?? null,
+    resource: input.resource ?? null,
+    parameters: input.parameters,
+    context: input.context ?? {},
+    riskScore: input.riskScore ?? null,
+  });
+
   const scope: Record<string, unknown> = {
     agent: {
       id: input.agentId,
@@ -94,85 +141,217 @@ export function evaluatePolicies(
     },
     tool: {
       slug: input.toolSlug,
-      category: input.toolCategory,
+      category: input.toolCategory ?? null,
     },
+    action: input.action ?? null,
+    resource: input.resource ?? null,
     params: input.parameters,
     context: input.context ?? {},
+    risk: {
+      score: input.riskScore ?? null,
+    },
   };
 
-  const matchedRules: MatchedRuleResult[] = [];
+  const sortedPolicies = [...policies].sort((a, b) => {
+    if (a.policyId !== b.policyId) return a.policyId < b.policyId ? -1 : 1;
+    return a.policyVersionId < b.policyVersionId ? -1 : a.policyVersionId > b.policyVersionId ? 1 : 0;
+  });
 
-  for (const vp of policies) {
-    const parsed = PolicyDocumentSchema.parse(vp.document);
-    for (const rule of parsed.rules) {
-      if (!matchesTool(rule.tools, input.toolSlug)) {
-        continue;
-      }
-      const allConditionsMatch = rule.conditions.every((cond) => evaluateCondition(cond, scope));
-      if (allConditionsMatch) {
-        matchedRules.push({
+  const matchedRules: MatchedRuleResult[] = [];
+  const trace: PolicyEvaluationTraceEntry[] = [];
+
+  for (const vp of sortedPolicies) {
+    const versionNumber = vp.versionNumber ?? 1;
+    const validation = validatePolicyDocument(vp.document);
+    if (!validation.valid || !validation.document) {
+      throw new Error(`Invalid policy document in ${vp.policyId}: ${validation.errors.join("; ")}`);
+    }
+
+    const sortedRules = [...validation.document.rules].sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+
+    if (!isPolicyEligible(vp)) {
+      for (const rule of sortedRules) {
+        trace.push({
           policyId: vp.policyId,
           policyVersionId: vp.policyVersionId,
+          versionNumber,
           ruleId: rule.id,
           ruleName: rule.name,
           effect: rule.effect,
           priority: rule.priority,
-          reason: rule.reason,
+          outcome: "SKIPPED_INACTIVE_POLICY",
         });
       }
+      continue;
+    }
+
+    for (const rule of sortedRules) {
+      if (!rule.enabled) {
+        trace.push({
+          policyId: vp.policyId,
+          policyVersionId: vp.policyVersionId,
+          versionNumber,
+          ruleId: rule.id,
+          ruleName: rule.name,
+          effect: rule.effect,
+          priority: rule.priority,
+          outcome: "SKIPPED_DISABLED",
+        });
+        continue;
+      }
+
+      const agentIdMatches =
+        !rule.agentIds || rule.agentIds.length === 0 || matchesPattern(rule.agentIds, input.agentId);
+      const agentRoleMatches =
+        !rule.agentRoles ||
+        rule.agentRoles.length === 0 ||
+        input.agentRoles.some((role) => matchesPattern(rule.agentRoles!, role));
+      const toolMatches = matchesPattern(rule.tools, input.toolSlug);
+      const actionMatches =
+        !rule.actions ||
+        rule.actions.length === 0 ||
+        (typeof input.action === "string" && matchesPattern(rule.actions, input.action));
+      const resourceMatches =
+        !rule.resources ||
+        rule.resources.length === 0 ||
+        (typeof input.resource === "string" && matchesPattern(rule.resources, input.resource));
+
+      const conditionsMatch =
+        agentIdMatches &&
+        agentRoleMatches &&
+        toolMatches &&
+        actionMatches &&
+        resourceMatches &&
+        rule.conditions.every((cond) => evaluateCondition(cond, scope));
+
+      if (!conditionsMatch) {
+        trace.push({
+          policyId: vp.policyId,
+          policyVersionId: vp.policyVersionId,
+          versionNumber,
+          ruleId: rule.id,
+          ruleName: rule.name,
+          effect: rule.effect,
+          priority: rule.priority,
+          outcome: "NO_MATCH",
+        });
+        continue;
+      }
+
+      const explanation = rule.explanation ?? rule.reason ?? rule.name;
+      trace.push({
+        policyId: vp.policyId,
+        policyVersionId: vp.policyVersionId,
+        versionNumber,
+        ruleId: rule.id,
+        ruleName: rule.name,
+        effect: rule.effect,
+        priority: rule.priority,
+        outcome: "MATCHED",
+      });
+      matchedRules.push({
+        policyId: vp.policyId,
+        policyVersionId: vp.policyVersionId,
+        versionNumber,
+        ruleId: rule.id,
+        ruleName: rule.name,
+        effect: rule.effect,
+        priority: rule.priority,
+        explanation,
+        reason: explanation,
+      });
     }
   }
 
-  if (matchedRules.length === 0) {
-    return {
-      decision: "DENY",
-      matchedRules: [],
-      winningRule: null,
-      reason: "Denied by default: no active policy rule explicitly authorized this action.",
-      defaultDenied: true,
-    };
-  }
+  const byDeterministicOrder = (a: MatchedRuleResult, b: MatchedRuleResult) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    if (a.policyId !== b.policyId) return a.policyId < b.policyId ? -1 : 1;
+    return a.ruleId < b.ruleId ? -1 : a.ruleId > b.ruleId ? 1 : 0;
+  };
 
-  const byPriorityDesc = (a: MatchedRuleResult, b: MatchedRuleResult) => b.priority - a.priority;
+  const matchedRuleIds = matchedRules.map((r) => r.ruleId);
 
-  const denies = matchedRules.filter((r) => r.effect === "DENY").sort(byPriorityDesc);
+  const denies = matchedRules.filter((r) => r.effect === "DENY").sort(byDeterministicOrder);
   if (denies[0]) {
     return {
       decision: "DENY",
+      policyId: denies[0].policyId,
+      policyVersionId: denies[0].policyVersionId,
+      policyVersionNumber: denies[0].versionNumber,
+      matchedRuleIds,
       matchedRules,
       winningRule: denies[0],
-      reason: denies[0].reason,
+      explanation: denies[0].explanation,
+      reason: denies[0].explanation,
       defaultDenied: false,
+      evaluatedAt,
+      precedenceApplied: "EXPLICIT_DENY",
+      contextHash,
+      trace,
     };
   }
 
-  const approvals = matchedRules.filter((r) => r.effect === "REQUIRE_APPROVAL").sort(byPriorityDesc);
+  const approvals = matchedRules
+    .filter((r) => r.effect === "REQUIRE_APPROVAL")
+    .sort(byDeterministicOrder);
   if (approvals[0]) {
     return {
       decision: "REQUIRE_APPROVAL",
+      policyId: approvals[0].policyId,
+      policyVersionId: approvals[0].policyVersionId,
+      policyVersionNumber: approvals[0].versionNumber,
+      matchedRuleIds,
       matchedRules,
       winningRule: approvals[0],
-      reason: approvals[0].reason,
+      explanation: approvals[0].explanation,
+      reason: approvals[0].explanation,
       defaultDenied: false,
+      evaluatedAt,
+      precedenceApplied: "REQUIRE_APPROVAL",
+      contextHash,
+      trace,
     };
   }
 
-  const allows = matchedRules.filter((r) => r.effect === "ALLOW").sort(byPriorityDesc);
+  const allows = matchedRules.filter((r) => r.effect === "ALLOW").sort(byDeterministicOrder);
   if (allows[0]) {
     return {
       decision: "ALLOW",
+      policyId: allows[0].policyId,
+      policyVersionId: allows[0].policyVersionId,
+      policyVersionNumber: allows[0].versionNumber,
+      matchedRuleIds,
       matchedRules,
       winningRule: allows[0],
-      reason: allows[0].reason,
+      explanation: allows[0].explanation,
+      reason: allows[0].explanation,
       defaultDenied: false,
+      evaluatedAt,
+      precedenceApplied: "EXPLICIT_ALLOW",
+      contextHash,
+      trace,
     };
   }
 
+  const defaultReason =
+    "Denied by default: no active published policy rule explicitly authorized this action.";
   return {
     decision: "DENY",
-    matchedRules,
+    policyId: null,
+    policyVersionId: null,
+    policyVersionNumber: null,
+    matchedRuleIds: [],
+    matchedRules: [],
     winningRule: null,
-    reason: "Denied by default.",
+    explanation: defaultReason,
+    reason: defaultReason,
     defaultDenied: true,
+    evaluatedAt,
+    precedenceApplied: "DEFAULT_DENY",
+    contextHash,
+    trace,
   };
 }

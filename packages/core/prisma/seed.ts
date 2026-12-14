@@ -154,29 +154,48 @@ async function main() {
 
   const policy = await prisma.policy.upsert({
     where: { organizationId_slug: { organizationId: org.id, slug: "default-guardrails" } },
-    update: { name: "Default Autonomous Guardrails", isEnabled: true },
+    update: {
+      name: "Default Autonomous Guardrails",
+      status: "ACTIVE",
+      isEnabled: true,
+    },
     create: {
       organizationId: org.id,
       slug: "default-guardrails",
       name: "Default Autonomous Guardrails",
       description: "Baseline deterministic security policy for Acme AI Operations.",
+      status: "ACTIVE",
       isEnabled: true,
+      createdById: ownerUserId || null,
     },
   });
 
-  await prisma.policyVersion.upsert({
+  const defaultDocHash = hashCanonicalPayload(DEFAULT_DEMO_POLICY);
+  const policyVersion = await prisma.policyVersion.upsert({
     where: { policyId_versionNumber: { policyId: policy.id, versionNumber: 1 } },
-    update: { isActive: true },
+    update: {
+      status: "PUBLISHED",
+      documentJson: DEFAULT_DEMO_POLICY,
+      documentHash: defaultDocHash,
+      isActive: true,
+    },
     create: {
       organizationId: org.id,
       policyId: policy.id,
       versionNumber: 1,
+      status: "PUBLISHED",
       documentJson: DEFAULT_DEMO_POLICY,
-      documentHash: hashCanonicalPayload(DEFAULT_DEMO_POLICY),
+      documentHash: defaultDocHash,
       isActive: true,
+      createdById: ownerUserId || null,
       publishedById: ownerUserId || null,
       publishedAt: new Date(),
     },
+  });
+
+  await prisma.policy.update({
+    where: { id: policy.id },
+    data: { currentActiveVersionId: policyVersion.id },
   });
 
   const demoAgents = [

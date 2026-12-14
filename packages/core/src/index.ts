@@ -5,4 +5,6 @@ export * from "./session";
 export * from "./rbac";
 export * from "./identity-store";
 export * from "./identity-service";
+export * from "./audit-writer";
+export * from "./policy-service";
 export { prisma } from "./db";

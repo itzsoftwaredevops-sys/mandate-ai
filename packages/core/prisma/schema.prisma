@@ -27,6 +27,18 @@ enum PolicyDecision {
   REQUIRE_APPROVAL
 }
 
+enum PolicyStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum PolicyVersionStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
 enum ActionStatus {
   PENDING_EVALUATION
   DENIED
@@ -77,9 +89,11 @@ model User {
   createdAt    DateTime     @default(now()) @map("created_at")
   updatedAt    DateTime     @updatedAt @map("updated_at")
 
-  memberships       Membership[]
-  decidedApprovals  ApprovalRequest[] @relation("ApprovalDecider")
-  publishedVersions PolicyVersion[]   @relation("PolicyPublisher")
+  memberships           Membership[]
+  decidedApprovals      ApprovalRequest[] @relation("ApprovalDecider")
+  publishedVersions     PolicyVersion[]   @relation("PolicyPublisher")
+  createdPolicies       Policy[]          @relation("PolicyCreator")
+  createdPolicyVersions PolicyVersion[]   @relation("PolicyVersionCreator")
 
   @@map("users")
 }
@@ -195,41 +209,50 @@ model Tool {
 }
 
 model Policy {
-  id             String   @id @default(cuid())
-  organizationId String   @map("organization_id")
-  slug           String
-  name           String
-  description    String?
-  isEnabled      Boolean  @default(true) @map("is_enabled")
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  id                     String       @id @default(cuid())
+  organizationId         String       @map("organization_id")
+  slug                   String
+  name                   String
+  description            String?
+  status                 PolicyStatus @default(DRAFT)
+  currentActiveVersionId String?      @map("current_active_version_id")
+  isEnabled              Boolean      @default(true) @map("is_enabled")
+  createdById            String?      @map("created_by_id")
+  createdAt              DateTime     @default(now()) @map("created_at")
+  updatedAt              DateTime     @updatedAt @map("updated_at")
 
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User?           @relation("PolicyCreator", fields: [createdById], references: [id], onDelete: SetNull)
   versions     PolicyVersion[]
 
   @@unique([organizationId, slug])
+  @@index([organizationId, status])
   @@index([organizationId, isEnabled])
   @@map("policies")
 }
 
 model PolicyVersion {
-  id            String    @id @default(cuid())
-  organizationId String   @map("organization_id")
-  policyId      String    @map("policy_id")
-  versionNumber Int       @map("version_number")
-  documentJson  Json      @map("document_json")
-  documentHash  String    @map("document_hash")
-  isActive      Boolean   @default(false) @map("is_active")
-  publishedById String?   @map("published_by_id")
-  publishedAt   DateTime? @map("published_at")
-  createdAt     DateTime  @default(now()) @map("created_at")
+  id             String              @id @default(cuid())
+  organizationId String              @map("organization_id")
+  policyId       String              @map("policy_id")
+  versionNumber  Int                 @map("version_number")
+  status         PolicyVersionStatus @default(DRAFT)
+  documentJson   Json                @map("document_json")
+  documentHash   String              @map("document_hash")
+  isActive       Boolean             @default(false) @map("is_active")
+  createdById    String?             @map("created_by_id")
+  publishedById  String?             @map("published_by_id")
+  publishedAt    DateTime?           @map("published_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   policy       Policy       @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("PolicyVersionCreator", fields: [createdById], references: [id], onDelete: SetNull)
   publishedBy  User?        @relation("PolicyPublisher", fields: [publishedById], references: [id], onDelete: SetNull)
 
   @@unique([policyId, versionNumber])
   @@index([organizationId, isActive])
+  @@index([organizationId, policyId, status])
   @@map("policy_versions")
 }
 
@@ -262,20 +285,31 @@ model ActionRequest {
 }
 
 model Evaluation {
-  id                String         @id @default(cuid())
-  organizationId    String         @map("organization_id")
-  actionRequestId   String         @map("action_request_id")
-  decision          PolicyDecision
-  reason            String
-  defaultDenied     Boolean        @default(false) @map("default_denied")
-  matchedRulesJson  Json           @map("matched_rules_json")
-  policyVersionIds  String[]       @default([]) @map("policy_version_ids")
-  createdAt         DateTime       @default(now()) @map("created_at")
+  id                  String         @id @default(cuid())
+  organizationId      String         @map("organization_id")
+  actionRequestId     String?        @map("action_request_id")
+  agentId             String?        @map("agent_id")
+  toolSlug            String         @default("unknown") @map("tool_slug")
+  actionName          String?        @map("action_name")
+  policyId            String?        @map("policy_id")
+  policyVersionId     String?        @map("policy_version_id")
+  policyVersionNumber Int?           @map("policy_version_number")
+  decision            PolicyDecision
+  reason              String
+  defaultDenied       Boolean        @default(false) @map("default_denied")
+  contextHash         String         @default("") @map("context_hash")
+  matchedRulesJson    Json           @map("matched_rules_json")
+  traceJson           Json?          @map("trace_json")
+  policyVersionIds    String[]       @default([]) @map("policy_version_ids")
+  riskScore           Int?           @map("risk_score")
+  riskLevel           RiskLevel?     @map("risk_level")
+  createdAt           DateTime       @default(now()) @map("created_at")
 
-  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  actionRequest ActionRequest @relation(fields: [actionRequestId], references: [id], onDelete: Cascade)
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actionRequest ActionRequest? @relation(fields: [actionRequestId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, actionRequestId])
+  @@index([organizationId, createdAt])
   @@map("evaluations")
 }
 

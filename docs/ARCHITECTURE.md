@@ -57,7 +57,15 @@ Every agent action request enters `POST /api/v1/actions/execute` and passes thro
 - If Gemini fails, times out, or `GEMINI_API_KEY` is absent, the platform degrades gracefully with deterministic template explanations and never alters allow/deny/approval outcomes.
 - All AI-generated draft policies must pass strict Zod policy-DSL validation and require explicit human activation before taking effect.
 
-## 5. Dependency Selection Rationale
+## 5. Phase 2 Policy Lifecycle & Evaluation Persistence
+
+- Policies follow a strict state machine: `DRAFT` -> `ACTIVE` -> `ARCHIVED`.
+- Policy versions follow `DRAFT` -> `PUBLISHED` -> `ARCHIVED`. Once `PUBLISHED`, a version is permanently immutable; modifications require creating a new version (`POST /api/v1/policies/:policyId/versions`) using atomic next-version allocation with unique `(policyId, versionNumber)` enforcement.
+- Only `ACTIVE` policies with `PUBLISHED` + `isActive = true` versions are eligible to authorize actions.
+- Every evaluation via `POST /api/v1/policies/evaluate` persists an `Evaluation` record (decision, matched rules, trace, context hash, advisory risk metadata) and appends a hash-chained `AuditEvent` via `appendAuditEvent`.
+- See [POLICY_ENGINE.md](POLICY_ENGINE.md) for the full DSL schema, operators, precedence rules, and API examples.
+
+## 6. Dependency Selection Rationale
 
 | Concern | Choice | Rationale |
 | --- | --- | --- |
