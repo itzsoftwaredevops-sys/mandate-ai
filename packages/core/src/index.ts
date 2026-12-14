@@ -13,4 +13,6 @@ export * from "./audit-service";
 export * from "./approval-service";
 export * from "./gemini-advisor";
 export * from "./risk-service";
+export * from "./dashboard-service";
+export * from "./arena-service";
 export { prisma } from "./db";

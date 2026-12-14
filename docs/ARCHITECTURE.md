@@ -85,7 +85,13 @@ Every agent action request enters `POST /api/v1/actions/execute` and passes thro
 - `@mandate/agent-sdk` (`MandateClient`) compiles to ESM + `.d.ts` declarations (`dist/`) with typed errors, runtime response validation, credential redaction, and safe idempotent retry/recovery.
 - See [GEMINI_INTEGRATION.md](GEMINI_INTEGRATION.md), [RISK_ENGINE.md](RISK_ENGINE.md), and [SDK_INTEGRATION.md](SDK_INTEGRATION.md).
 
-## 9. Dependency Selection Rationale
+## 9. Phase 6 Security Operations Dashboard & MANDATE Arena
+
+- `DashboardService` (`packages/core/src/dashboard-service.ts`) computes live tenant-scoped aggregates directly from PostgreSQL (`Promise.all`, indexed queries, zero hardcoded metrics).
+- `ArenaService` (`packages/core/src/arena-service.ts`) orchestrates 10 real adversarial scenarios against `ActionGateway`, `PolicyService`, `ApprovalService`, `IdentityService`, and `AuditService` with instrumented sandbox tool invocation counters and persisted `ArenaRun` records (`arena_runs`).
+- See [MANDATE_ARENA.md](MANDATE_ARENA.md), [DASHBOARD.md](DASHBOARD.md), and [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md).
+
+## 10. Dependency Selection Rationale
 
 | Concern | Choice | Rationale |
 | --- | --- | --- |

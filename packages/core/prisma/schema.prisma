@@ -128,6 +128,7 @@ model Organization {
   auditEvents      AuditEvent[]
   auditCheckpoints AuditCheckpoint[]
   apiKeys          ApiKey[]
+  arenaRuns        ArenaRun[]
 
   @@map("organizations")
 }
@@ -474,4 +475,32 @@ model ApiKey {
 
   @@index([organizationId])
   @@map("api_keys")
+}
+
+model ArenaRun {
+  id                  String   @id @default(cuid())
+  organizationId      String   @map("organization_id")
+  scenarioId          String   @map("scenario_id")
+  scenarioTitle       String   @map("scenario_title")
+  threatCategory      String   @map("threat_category")
+  difficulty          String
+  expectedOutcome     String   @map("expected_outcome")
+  actualOutcome       String   @map("actual_outcome")
+  passed              Boolean
+  toolInvocationCount Int      @default(0) @map("tool_invocation_count")
+  agentId             String?  @map("agent_id")
+  toolSlug            String?  @map("tool_slug")
+  actionRequestId     String?  @map("action_request_id")
+  approvalId          String?  @map("approval_id")
+  auditEventHash      String?  @map("audit_event_hash")
+  durationMs          Int      @default(0) @map("duration_ms")
+  startedById         String?  @map("started_by_id")
+  evidenceJson        Json     @map("evidence_json")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, scenarioId])
+  @@map("arena_runs")
 }

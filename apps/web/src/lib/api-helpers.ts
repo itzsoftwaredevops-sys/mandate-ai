@@ -3,7 +3,9 @@ import { ZodError } from "zod";
 import {
   ActionGateway,
   ApprovalService,
+  ArenaService,
   AuditService,
+  DashboardService,
   ForbiddenError,
   IdentityService,
   MANDATE_SESSION_COOKIE,
@@ -47,6 +49,18 @@ export function getAuditService(): AuditService {
 
 export function getRiskAndExplanationService(): RiskAndExplanationService {
   return new RiskAndExplanationService(prisma);
+}
+
+export function getDashboardService(): DashboardService {
+  return new DashboardService(prisma);
+}
+
+let sharedArenaService: ArenaService | null = null;
+export function getArenaService(): ArenaService {
+  if (!sharedArenaService) {
+    sharedArenaService = new ArenaService(prisma);
+  }
+  return sharedArenaService;
 }
 
 export async function requireHumanOrAgent(

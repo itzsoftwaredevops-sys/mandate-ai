@@ -48,3 +48,13 @@
 - `GET /api/v1/actions/:actionId/explanation` — Fetch an advisory explanation for a tenant-scoped action (`?optIn=false` to skip AI).
 - `GET /api/v1/actions/:actionId/risk` — Fetch the deterministic risk breakdown for a tenant-scoped action (`authoritativeForAuthorization: false`).
 - `GET /api/v1/risk/summary` — Fetch aggregated tenant risk band summary (`LOW`, `MODERATE`, `HIGH`, `CRITICAL`).
+
+## Phase 6 — Operations Dashboard & MANDATE Arena
+- `GET /api/v1/dashboard/overview` — Real organization-scoped operational metrics, recent audit events, latest checkpoint, and recent Arena runs.
+- `GET /api/v1/dashboard/activity` — Paginated, filterable action activity (`decision`, `status`, `agentId`, `toolSlug`, `riskLevel`, `dateFrom`, `dateTo`).
+- `GET /api/v1/dashboard/risk-summary` — Aggregated tenant risk band summary.
+- `GET /api/v1/arena/scenarios` — List all 10 adversarial MANDATE Arena scenario definitions.
+- `POST /api/v1/arena/runs` — Execute a live Arena scenario through real backend services (rate-limited, strict schema).
+- `GET /api/v1/arena/runs` — List persisted Arena run history and derived security metrics.
+- `GET /api/v1/arena/runs/:runId` — Fetch a tenant-scoped Arena run record.
+- `GET /api/v1/arena/runs/:runId/evidence` — Fetch linked action, evaluation, risk, approval, and timeline evidence for an Arena run.
