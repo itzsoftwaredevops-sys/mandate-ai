@@ -61,6 +61,7 @@ enum ApprovalStatus {
   APPROVED
   REJECTED
   EXPIRED
+  CANCELLED
   CONSUMED
 }
 
@@ -344,21 +345,31 @@ model RiskAssessment {
 }
 
 model ApprovalRequest {
-  id               String         @id @default(cuid())
-  organizationId   String         @map("organization_id")
-  actionRequestId  String         @map("action_request_id")
-  agentId          String         @map("agent_id")
-  payloadHash      String         @map("payload_hash")
-  policyVersionIds String[]       @default([]) @map("policy_version_ids")
-  status           ApprovalStatus @default(PENDING)
-  reason           String
-  decidedById      String?        @map("decided_by_id")
-  decisionNote     String?        @map("decision_note")
-  decidedAt        DateTime?      @map("decided_at")
-  expiresAt        DateTime       @map("expires_at")
-  consumedAt       DateTime?      @map("consumed_at")
-  createdAt        DateTime       @default(now()) @map("created_at")
-  updatedAt        DateTime       @updatedAt @map("updated_at")
+  id                   String         @id @default(cuid())
+  organizationId       String         @map("organization_id")
+  actionRequestId      String         @unique @map("action_request_id")
+  agentId              String         @map("agent_id")
+  toolSlug             String         @default("unknown") @map("tool_slug")
+  actionName           String         @default("execute") @map("action_name")
+  payloadHash          String         @map("payload_hash")
+  policyId             String?        @map("policy_id")
+  policyVersionId      String?        @map("policy_version_id")
+  policyVersionIds     String[]       @default([]) @map("policy_version_ids")
+  riskAssessmentId     String?        @map("risk_assessment_id")
+  riskScore            Int?           @map("risk_score")
+  riskLevel            RiskLevel?     @map("risk_level")
+  actionSummary        String         @default("") @map("action_summary")
+  requestedById        String?        @map("requested_by_id")
+  status               ApprovalStatus @default(PENDING)
+  reason               String
+  decidedById          String?        @map("decided_by_id")
+  decisionNote         String?        @map("decision_note")
+  decisionEvidenceHash String?        @map("decision_evidence_hash")
+  decidedAt            DateTime?      @map("decided_at")
+  expiresAt            DateTime       @map("expires_at")
+  consumedAt           DateTime?      @map("consumed_at")
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
 
   organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   actionRequest ActionRequest @relation(fields: [actionRequestId], references: [id], onDelete: Cascade)
@@ -366,7 +377,8 @@ model ApprovalRequest {
   decidedBy     User?         @relation("ApprovalDecider", fields: [decidedById], references: [id], onDelete: SetNull)
 
   @@index([organizationId, status, expiresAt])
-  @@index([organizationId, actionRequestId])
+  @@index([organizationId, agentId])
+  @@index([organizationId, toolSlug])
   @@map("approval_requests")
 }
 
@@ -416,17 +428,34 @@ model AuditEvent {
 }
 
 model AuditCheckpoint {
-  id             String   @id @default(cuid())
-  organizationId String   @map("organization_id")
-  upToSequence   Int      @map("up_to_sequence")
-  headHash       String   @map("head_hash")
-  signature      String
-  createdAt      DateTime @default(now()) @map("created_at")
+  id                 String   @id @default(cuid())
+  organizationId     String   @map("organization_id")
+  fromSequence       Int      @default(1) @map("from_sequence")
+  upToSequence       Int      @map("up_to_sequence")
+  headHash           String   @map("head_hash")
+  signingKeyId       String   @default("ed25519-local-v1") @map("signing_key_id")
+  signatureAlgorithm String   @default("Ed25519") @map("signature_algorithm")
+  signature          String
+  createdAt          DateTime @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, upToSequence])
+  @@index([signingKeyId])
   @@map("audit_checkpoints")
+}
+
+model AuditSigningKey {
+  id           String    @id @default(cuid())
+  keyId        String    @unique @map("key_id")
+  algorithm    String    @default("Ed25519")
+  publicKeyPem String    @map("public_key_pem")
+  isActive     Boolean   @default(true) @map("is_active")
+  rotatedAt    DateTime? @map("rotated_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([isActive])
+  @@map("audit_signing_keys")
 }
 
 model ApiKey {

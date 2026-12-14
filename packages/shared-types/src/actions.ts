@@ -39,6 +39,7 @@ export const GatewayActionRequestSchema = z
       .min(8)
       .max(128)
       .regex(/^[a-zA-Z0-9._:-]+$/, "Idempotency key contains invalid characters"),
+    approvalId: z.string().trim().min(1).max(128).optional(),
     correlationId: z.string().trim().min(1).max(128).optional(),
     resource: z.string().trim().min(1).max(256).optional(),
     context: z

@@ -21,7 +21,8 @@
     "db:validate": "prisma validate --schema=packages/core/prisma/schema.prisma",
     "db:generate": "prisma generate --schema=packages/core/prisma/schema.prisma",
     "db:migrate": "prisma migrate dev --schema=packages/core/prisma/schema.prisma",
-    "db:seed": "tsx --env-file=.env packages/core/prisma/seed.ts"
+    "db:seed": "tsx --env-file=.env packages/core/prisma/seed.ts",
+    "audit:verify-file": "tsx packages/audit-engine/src/verify-cli.ts"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

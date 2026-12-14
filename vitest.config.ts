@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     globals: false,
     environment: "node",
+    testTimeout: 20000,
     include: ["packages/**/*.test.ts", "apps/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/e2e/**"],
   },

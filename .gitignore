@@ -12,10 +12,13 @@ dist/
 build/
 *.tsbuildinfo
 
-# Environment files (never commit secrets)
+# Environment files & local cryptographic keys (never commit secrets)
 .env
 .env.local
 .env.*.local
+.mandate-keys/
+*.pem
+*.key
 
 # Testing & coverage
 coverage/

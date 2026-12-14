@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import {
   ActionGateway,
+  ApprovalService,
+  AuditService,
   ForbiddenError,
   IdentityService,
   MANDATE_SESSION_COOKIE,
@@ -32,6 +34,14 @@ export function getPolicyService(): PolicyService {
 
 export function getActionGateway(): ActionGateway {
   return new ActionGateway(prisma);
+}
+
+export function getApprovalService(): ApprovalService {
+  return new ApprovalService(prisma);
+}
+
+export function getAuditService(): AuditService {
+  return new AuditService(prisma);
 }
 
 export async function requireHumanOrAgent(

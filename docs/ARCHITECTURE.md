@@ -71,7 +71,14 @@ Every agent action request enters `POST /api/v1/actions/execute` and passes thro
 - The gateway authenticates the agent token, validates strict payload safety (<= 64 KB, depth <= 10, no prototype pollution), enforces DB-backed idempotency on `(organizationId, agentId, idempotencyKey)` + canonical `payloadHash`, evaluates active published policies deterministically (failing closed on missing policy or evaluation error), and executes only explicitly registered handlers in `SandboxToolRegistry` (`packages/core/src/sandbox-tools.ts`) with bounded timeouts.
 - See [ACTION_GATEWAY.md](ACTION_GATEWAY.md) and [API.md](API.md) for full lifecycle, idempotency, and endpoint details.
 
-## 7. Dependency Selection Rationale
+## 7. Phase 4 Human Approval Workflows & Ed25519 Cryptographic Audit
+
+- `ApprovalService` (`packages/core/src/approval-service.ts`) manages the `PENDING -> APPROVED | REJECTED | CANCELLED | EXPIRED` approval lifecycle with transactional single-winner decision claims and live expiry enforcement.
+- `ActionGateway` creates pending approvals on `REQUIRE_APPROVAL`, never executes tools from approval routes, and validates full cryptographic/deterministic binding (`organizationId`, `agentId`, `toolSlug`, `payloadHash`, `policyVersionId`, `expiresAt`, active agent/tool) before atomically consuming `APPROVED -> CONSUMED`.
+- `AuditService` (`packages/core/src/audit-service.ts`) and `@mandate/audit-engine` (`ed25519.ts`, `verify-cli.ts`) provide Ed25519-signed checkpoints, multi-key rotation with historical verification, and offline CLI verification.
+- See [APPROVAL_WORKFLOWS.md](APPROVAL_WORKFLOWS.md) and [CRYPTOGRAPHIC_AUDIT.md](CRYPTOGRAPHIC_AUDIT.md).
+
+## 8. Dependency Selection Rationale
 
 | Concern | Choice | Rationale |
 | --- | --- | --- |

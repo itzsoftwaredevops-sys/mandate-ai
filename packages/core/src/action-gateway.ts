@@ -67,6 +67,7 @@ export interface GatewayActionResponse {
   decisionReason: string;
   policyId: string | null;
   policyVersionId: string | null;
+  approvalId: string | null;
   payloadHash: string;
   idempotentReplay: boolean;
   riskScore: number;
@@ -79,6 +80,7 @@ export interface GatewayActionResponse {
 export interface ActionGatewayOptions {
   registry?: SandboxToolRegistry;
   policyEvaluator?: typeof evaluatePolicies;
+  approvalTtlMs?: number;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -106,6 +108,7 @@ async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promis
 export class ActionGateway {
   private readonly registry: SandboxToolRegistry;
   private readonly evaluator: typeof evaluatePolicies;
+  private readonly approvalTtlMs: number;
 
   constructor(
     private readonly db: PrismaClient,
@@ -113,6 +116,7 @@ export class ActionGateway {
   ) {
     this.registry = options.registry ?? defaultSandboxToolRegistry;
     this.evaluator = options.policyEvaluator ?? evaluatePolicies;
+    this.approvalTtlMs = options.approvalTtlMs ?? 15 * 60 * 1000;
   }
 
   validateActionRequest(raw: unknown): GatewayActionRequest {
@@ -399,6 +403,7 @@ export class ActionGateway {
           evaluations: { orderBy: { createdAt: "desc" }, take: 1 },
           riskAssessments: { orderBy: { createdAt: "desc" }, take: 1 },
           executionRecords: { orderBy: { executedAt: "desc" }, take: 1 },
+          approvalRequests: { orderBy: { createdAt: "desc" }, take: 1 },
         },
       });
 
@@ -449,6 +454,7 @@ export class ActionGateway {
           decisionReason: existing.decisionReason ?? evalRec?.reason ?? "Idempotent replay",
           policyId: existing.policyId ?? evalRec?.policyId ?? null,
           policyVersionId: existing.policyVersionId ?? evalRec?.policyVersionId ?? null,
+          approvalId: existing.approvalRequests[0]?.id ?? null,
           payloadHash: existing.payloadHash,
           idempotentReplay: true,
           riskScore: riskRec?.score ?? evalRec?.riskScore ?? 0,
@@ -482,15 +488,466 @@ export class ActionGateway {
   }
 
   /**
+   * Executes a previously approved action strictly through the ActionGateway.
+   * Verifies tenant, agent, tool, canonical payload hash, expiry, active agent/tool,
+   * active policy version, and atomically consumes the approval (single-use).
+   */
+  private async executeWithApproval(
+    agent: AuthenticatedAgent,
+    approvalId: string,
+    normalized: NormalizedAction,
+    toolDef: SandboxToolDefinition,
+    validatedToolInput: unknown,
+    nowMs: number = Date.now()
+  ): Promise<GatewayActionResponse> {
+    const now = new Date(nowMs);
+    const approval = await this.db.approvalRequest.findFirst({
+      where: { id: approvalId, organizationId: agent.organizationId },
+      include: {
+        actionRequest: true,
+        agent: true,
+      },
+    });
+
+    if (!approval) {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_VALIDATION_FAILED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approvalId,
+        payload: { reason: "APPROVAL_NOT_FOUND", toolSlug: normalized.toolSlug },
+      });
+      throw new ForbiddenError("Approval request not found in organization", "INVALID_APPROVAL");
+    }
+
+    if (approval.agentId !== agent.agentId) {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_VALIDATION_FAILED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approval.id,
+        payload: { reason: "APPROVAL_AGENT_MISMATCH", boundAgentId: approval.agentId },
+      });
+      throw new ForbiddenError(
+        "Approval is bound to a different agent",
+        "APPROVAL_AGENT_MISMATCH"
+      );
+    }
+
+    if (approval.toolSlug !== normalized.toolSlug) {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_VALIDATION_FAILED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approval.id,
+        payload: {
+          reason: "APPROVAL_TOOL_MISMATCH",
+          boundTool: approval.toolSlug,
+          attemptedTool: normalized.toolSlug,
+        },
+      });
+      throw new ForbiddenError("Approval is bound to a different tool", "APPROVAL_TOOL_MISMATCH");
+    }
+
+    if (approval.payloadHash !== normalized.payloadHash) {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_VALIDATION_FAILED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approval.id,
+        payload: {
+          reason: "APPROVAL_PAYLOAD_MISMATCH",
+          approvedPayloadHash: approval.payloadHash,
+          attemptedPayloadHash: normalized.payloadHash,
+        },
+      });
+      throw new ConflictError(
+        "Action payload does not match the approved canonical payload hash",
+        "APPROVAL_PAYLOAD_MISMATCH"
+      );
+    }
+
+    if (approval.status === "CONSUMED") {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_REPLAY_ATTEMPT",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approval.id,
+        payload: {
+          actionRequestId: approval.actionRequestId,
+          toolSlug: approval.toolSlug,
+          payloadHash: approval.payloadHash,
+        },
+      });
+      throw new ConflictError("Approval has already been consumed", "APPROVAL_ALREADY_CONSUMED");
+    }
+
+    if (approval.status !== "APPROVED") {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_VALIDATION_FAILED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approval.id,
+        payload: { reason: "APPROVAL_NOT_APPROVED", status: approval.status },
+      });
+      throw new ForbiddenError(
+        `Approval cannot authorize execution in state '${approval.status}'`,
+        "APPROVAL_NOT_APPROVED"
+      );
+    }
+
+    if (approval.expiresAt.getTime() <= nowMs) {
+      await this.db.$transaction([
+        this.db.approvalRequest.updateMany({
+          where: { id: approval.id, organizationId: agent.organizationId, status: "APPROVED" },
+          data: { status: "EXPIRED" },
+        }),
+        this.db.actionRequest.updateMany({
+          where: { id: approval.actionRequestId, organizationId: agent.organizationId },
+          data: { status: "EXPIRED" },
+        }),
+      ]);
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_EXPIRED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approval.id,
+        payload: {
+          actionRequestId: approval.actionRequestId,
+          toolSlug: approval.toolSlug,
+          payloadHash: approval.payloadHash,
+        },
+      });
+      throw new ConflictError("Approval has expired and cannot authorize execution", "APPROVAL_EXPIRED");
+    }
+
+    if (approval.agent.status !== "ACTIVE") {
+      throw new ForbiddenError("Agent is no longer active", "AGENT_INACTIVE");
+    }
+
+    const dbTool = await this.db.tool.findUnique({
+      where: {
+        organizationId_slug: {
+          organizationId: agent.organizationId,
+          slug: approval.toolSlug,
+        },
+      },
+    });
+    if (dbTool && !dbTool.isEnabled) {
+      await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "APPROVAL_VALIDATION_FAILED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approval.id,
+        payload: { reason: "TOOL_DEACTIVATED", toolSlug: approval.toolSlug },
+      });
+      throw new ConflictError("Target tool has been deactivated", "TOOL_DEACTIVATED");
+    }
+
+    if (approval.policyId && approval.policyVersionId) {
+      const pol = await this.db.policy.findFirst({
+        where: { id: approval.policyId, organizationId: agent.organizationId },
+      });
+      const ver = await this.db.policyVersion.findFirst({
+        where: { id: approval.policyVersionId, organizationId: agent.organizationId },
+      });
+      if (
+        !pol ||
+        pol.status !== "ACTIVE" ||
+        !pol.isEnabled ||
+        !ver ||
+        ver.status !== "PUBLISHED" ||
+        !ver.isActive
+      ) {
+        await appendAuditEvent(this.db, {
+          organizationId: agent.organizationId,
+          eventType: "APPROVAL_VALIDATION_FAILED",
+          actorType: "AGENT",
+          actorId: agent.agentId,
+          resourceType: "APPROVAL_REQUEST",
+          resourceId: approval.id,
+          payload: {
+            reason: "POLICY_CHANGED_SINCE_APPROVAL",
+            policyId: approval.policyId,
+            policyVersionId: approval.policyVersionId,
+          },
+        });
+        throw new ConflictError(
+          "Bound policy version is no longer active; approval cannot authorize execution",
+          "POLICY_CHANGED_SINCE_APPROVAL"
+        );
+      }
+    }
+
+    // Atomically consume approval and claim ActionRequest execution slot
+    await this.db.$transaction(async (tx) => {
+      const consumed = await tx.approvalRequest.updateMany({
+        where: {
+          id: approval.id,
+          organizationId: agent.organizationId,
+          status: "APPROVED",
+          consumedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: {
+          status: "CONSUMED",
+          consumedAt: now,
+        },
+      });
+      if (consumed.count !== 1) {
+        throw new ConflictError(
+          "Approval was concurrently consumed or expired",
+          "APPROVAL_CONCURRENT_CONSUME"
+        );
+      }
+
+      const claimed = await tx.actionRequest.updateMany({
+        where: {
+          id: approval.actionRequestId,
+          organizationId: agent.organizationId,
+          status: "APPROVED",
+        },
+        data: { status: "EXECUTING" },
+      });
+      if (claimed.count !== 1) {
+        throw new ConflictError(
+          "Approved action execution slot was already claimed",
+          "ACTION_ALREADY_CLAIMED"
+        );
+      }
+    });
+
+    const actionRequestId = approval.actionRequestId;
+    await appendAuditEvent(this.db, {
+      organizationId: agent.organizationId,
+      eventType: "APPROVAL_EXECUTION_AUTHORIZED",
+      actorType: "AGENT",
+      actorId: agent.agentId,
+      resourceType: "APPROVAL_REQUEST",
+      resourceId: approval.id,
+      payload: {
+        actionRequestId,
+        toolSlug: approval.toolSlug,
+        payloadHash: approval.payloadHash,
+        policyId: approval.policyId,
+        policyVersionId: approval.policyVersionId,
+      },
+    });
+
+    const startedAt = new Date();
+    await appendAuditEvent(this.db, {
+      organizationId: agent.organizationId,
+      eventType: "ACTION_EXECUTION_STARTED",
+      actorType: "AGENT",
+      actorId: agent.agentId,
+      resourceType: "ACTION_REQUEST",
+      resourceId: actionRequestId,
+      payload: {
+        approvalId: approval.id,
+        toolSlug: toolDef.id,
+        payloadHash: normalized.payloadHash,
+      },
+    });
+
+    try {
+      const toolResult = await runWithTimeout(
+        toolDef.execute(validatedToolInput, {
+          organizationId: agent.organizationId,
+          agentId: agent.agentId,
+          actionRequestId,
+        }),
+        toolDef.timeoutMs
+      );
+      const validatedOutput = toolDef.outputSchema.parse(toolResult.output) as Record<
+        string,
+        unknown
+      >;
+      const completedAt = new Date();
+      const durationMs = Math.max(0, completedAt.getTime() - startedAt.getTime());
+
+      const execRecord = await this.db.executionRecord.create({
+        data: {
+          organizationId: agent.organizationId,
+          actionRequestId,
+          approvalId: approval.id,
+          status: "SUCCEEDED",
+          sandboxTool: toolDef.id,
+          outputJson: validatedOutput as Prisma.InputJsonValue,
+          outputSummary: toolResult.summary,
+          startedAt,
+          completedAt,
+          durationMs,
+        },
+      });
+
+      await this.transitionStatus(agent.organizationId, actionRequestId, "EXECUTING", "EXECUTED");
+
+      const audit = await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "ACTION_EXECUTED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "ACTION_REQUEST",
+        resourceId: actionRequestId,
+        payload: {
+          executionId: execRecord.id,
+          approvalId: approval.id,
+          toolSlug: toolDef.id,
+          payloadHash: normalized.payloadHash,
+          executionStatus: "SUCCEEDED",
+          durationMs,
+          outputSummary: toolResult.summary,
+        },
+      });
+
+      return {
+        actionRequestId,
+        status: "EXECUTED",
+        decision: "ALLOW",
+        decisionReason: "Executed following verified human approval",
+        policyId: approval.policyId,
+        policyVersionId: approval.policyVersionId,
+        approvalId: approval.id,
+        payloadHash: normalized.payloadHash,
+        idempotentReplay: false,
+        riskScore: approval.riskScore ?? 0,
+        riskLevel: approval.riskLevel ?? "MEDIUM",
+        executed: true,
+        execution: {
+          id: execRecord.id,
+          status: execRecord.status,
+          sandboxTool: execRecord.sandboxTool,
+          output: validatedOutput,
+          outputSummary: execRecord.outputSummary,
+          errorCode: null,
+          errorMessage: null,
+          startedAt: execRecord.startedAt,
+          completedAt: execRecord.completedAt,
+          durationMs: execRecord.durationMs,
+        },
+        auditEventHash: audit.eventHash,
+      };
+    } catch (err) {
+      const completedAt = new Date();
+      const durationMs = Math.max(0, completedAt.getTime() - startedAt.getTime());
+      const isTimeout = err instanceof Error && err.name === "SandboxTimeoutError";
+      const errorCode = isTimeout ? "EXECUTION_TIMEOUT" : "SANDBOX_TOOL_ERROR";
+      const safeErrorMessage = isTimeout
+        ? `Sandbox tool timed out after ${toolDef.timeoutMs}ms`
+        : "Sandbox tool execution failed";
+
+      const execRecord = await this.db.executionRecord.create({
+        data: {
+          organizationId: agent.organizationId,
+          actionRequestId,
+          approvalId: approval.id,
+          status: "FAILED",
+          sandboxTool: toolDef.id,
+          errorCode,
+          errorMessage: safeErrorMessage,
+          startedAt,
+          completedAt,
+          durationMs,
+        },
+      });
+
+      await this.transitionStatus(agent.organizationId, actionRequestId, "EXECUTING", "FAILED");
+
+      const audit = await appendAuditEvent(this.db, {
+        organizationId: agent.organizationId,
+        eventType: "ACTION_EXECUTION_FAILED",
+        actorType: "AGENT",
+        actorId: agent.agentId,
+        resourceType: "ACTION_REQUEST",
+        resourceId: actionRequestId,
+        payload: {
+          executionId: execRecord.id,
+          approvalId: approval.id,
+          toolSlug: toolDef.id,
+          payloadHash: normalized.payloadHash,
+          executionStatus: "FAILED",
+          errorCode,
+          durationMs,
+        },
+      });
+
+      return {
+        actionRequestId,
+        status: "FAILED",
+        decision: "ALLOW",
+        decisionReason: "Approved action failed during sandbox execution",
+        policyId: approval.policyId,
+        policyVersionId: approval.policyVersionId,
+        approvalId: approval.id,
+        payloadHash: normalized.payloadHash,
+        idempotentReplay: false,
+        riskScore: approval.riskScore ?? 0,
+        riskLevel: approval.riskLevel ?? "MEDIUM",
+        executed: false,
+        execution: {
+          id: execRecord.id,
+          status: execRecord.status,
+          sandboxTool: execRecord.sandboxTool,
+          output: null,
+          outputSummary: null,
+          errorCode: execRecord.errorCode,
+          errorMessage: execRecord.errorMessage,
+          startedAt: execRecord.startedAt,
+          completedAt: execRecord.completedAt,
+          durationMs: execRecord.durationMs,
+        },
+        auditEventHash: audit.eventHash,
+      };
+    }
+  }
+
+  /**
    * Full Action Gateway enforcement & execution pipeline (POST /api/v1/actions/execute).
    */
   async executeAction(
     agent: AuthenticatedAgent,
-    rawInput: unknown
+    rawInput: unknown,
+    nowMs: number = Date.now()
   ): Promise<GatewayActionResponse> {
     const validated = this.validateActionRequest(rawInput);
     const normalized = this.normalizeAction(validated);
     const idempotencyKey = validated.idempotencyKey;
+
+    // 0. If executing under a human approvalId, enforce full approval binding & single-use consumption
+    if (validated.approvalId) {
+      const toolDef = this.resolveRegisteredTool(normalized.toolSlug);
+      const toolInputParsed = toolDef.inputSchema.safeParse(normalized.input);
+      if (!toolInputParsed.success) {
+        throw new ValidationError("Sandbox tool input validation failed", {
+          toolSlug: toolDef.id,
+          issues: toolInputParsed.error.flatten().fieldErrors,
+        });
+      }
+      return this.executeWithApproval(
+        agent,
+        validated.approvalId,
+        normalized,
+        toolDef,
+        toolInputParsed.data,
+        nowMs
+      );
+    }
 
     // 1. Check idempotency before creating a new ActionRequest
     const preExisting = await this.db.actionRequest.findUnique({
@@ -594,7 +1051,7 @@ export class ActionGateway {
       toolDef
     );
 
-    await this.db.$transaction([
+    const [, riskRecord] = await this.db.$transaction([
       this.db.evaluation.create({
         data: {
           organizationId: agent.organizationId,
@@ -663,6 +1120,7 @@ export class ActionGateway {
         decisionReason: evaluation.explanation,
         policyId: evaluation.policyId,
         policyVersionId: evaluation.policyVersionId,
+        approvalId: null,
         payloadHash: normalized.payloadHash,
         idempotentReplay: false,
         riskScore: risk.score,
@@ -687,14 +1145,39 @@ export class ActionGateway {
         }
       );
 
+      const expiresAt = new Date(nowMs + this.approvalTtlMs);
+      const actionSummary = `${agent.agentName} requested ${toolDef.id}.${normalized.action}`;
+
+      const approvalRecord = await this.db.approvalRequest.create({
+        data: {
+          organizationId: agent.organizationId,
+          actionRequestId,
+          agentId: agent.agentId,
+          toolSlug: toolDef.id,
+          actionName: normalized.action,
+          payloadHash: normalized.payloadHash,
+          policyId: evaluation.policyId,
+          policyVersionId: evaluation.policyVersionId,
+          policyVersionIds: evaluatedVersionIds,
+          riskAssessmentId: riskRecord.id,
+          riskScore: risk.score,
+          riskLevel: risk.level,
+          actionSummary,
+          status: "PENDING",
+          reason: evaluation.explanation,
+          expiresAt,
+        },
+      });
+
       const audit = await appendAuditEvent(this.db, {
         organizationId: agent.organizationId,
-        eventType: "ACTION_REQUIRES_APPROVAL",
+        eventType: "APPROVAL_REQUESTED",
         actorType: "AGENT",
         actorId: agent.agentId,
-        resourceType: "ACTION_REQUEST",
-        resourceId: actionRequestId,
+        resourceType: "APPROVAL_REQUEST",
+        resourceId: approvalRecord.id,
         payload: {
+          actionRequestId,
           toolSlug: normalized.toolSlug,
           action: normalized.action,
           payloadHash: normalized.payloadHash,
@@ -703,6 +1186,7 @@ export class ActionGateway {
           decision: "REQUIRE_APPROVAL",
           reason: evaluation.explanation,
           riskScore: risk.score,
+          expiresAt: expiresAt.toISOString(),
         },
       });
 
@@ -713,6 +1197,7 @@ export class ActionGateway {
         decisionReason: evaluation.explanation,
         policyId: evaluation.policyId,
         policyVersionId: evaluation.policyVersionId,
+        approvalId: approvalRecord.id,
         payloadHash: normalized.payloadHash,
         idempotentReplay: false,
         riskScore: risk.score,
@@ -817,6 +1302,7 @@ export class ActionGateway {
         decisionReason: evaluation.explanation,
         policyId: evaluation.policyId,
         policyVersionId: evaluation.policyVersionId,
+        approvalId: null,
         payloadHash: normalized.payloadHash,
         idempotentReplay: false,
         riskScore: risk.score,
@@ -885,6 +1371,7 @@ export class ActionGateway {
         decisionReason: evaluation.explanation,
         policyId: evaluation.policyId,
         policyVersionId: evaluation.policyVersionId,
+        approvalId: null,
         payloadHash: normalized.payloadHash,
         idempotentReplay: false,
         riskScore: risk.score,

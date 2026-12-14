@@ -26,7 +26,19 @@
 
 ## Phase 3 — Action Gateway & Execution Enforcement
 - `POST /api/v1/actions/evaluate` — Dry-run policy evaluation for an authenticated agent (`200`). Never executes tools.
-- `POST /api/v1/actions/execute` — Full gateway enforcement + sandbox execution (`200` executed, `202` requires approval, `403` denied, `409` idempotency payload mismatch, `502` sandbox failure/timeout).
+- `POST /api/v1/actions/execute` — Full gateway enforcement + sandbox execution (`200` executed, `202` requires approval + `approvalId`, `403` denied, `404` unknown tool, `409` idempotency/approval payload mismatch or expiry, `502` sandbox failure/timeout). Accepts optional `approvalId` to execute an approved action once.
 - `GET /api/v1/actions` — List tenant-scoped actions (human or agent scoped to self).
 - `GET /api/v1/actions/:actionId` — Get action request with evaluation, risk, and execution summary.
 - `GET /api/v1/actions/:actionId/execution` — Get persisted `ExecutionRecord` for an action.
+
+## Phase 4 — Human Approvals & Cryptographic Audit
+- `GET /api/v1/approvals` — Paginated, filterable tenant approval queue (`status`, `agentId`, `toolSlug`, `requestedById`, `createdAfter`, `createdBefore`, `expiresBefore`, `limit`, `offset`).
+- `GET /api/v1/approvals/:approvalId` — Approval detail with binding hash, risk, policy version, and separate execution status.
+- `POST /api/v1/approvals/:approvalId/approve` — Atomically approve a pending request (`OWNER`/`ADMIN`/`APPROVER`); never executes tools directly.
+- `POST /api/v1/approvals/:approvalId/reject` — Atomically reject a pending request (permanently blocks execution).
+- `POST /api/v1/approvals/:approvalId/cancel` — Atomically cancel a pending request.
+- `GET /api/v1/audit/events` — List tenant append-only audit events.
+- `GET /api/v1/audit/checkpoints`, `POST /api/v1/audit/checkpoints`, `GET /api/v1/audit/checkpoints/:checkpointId` — List, sign (Ed25519), and inspect checkpoints.
+- `POST /api/v1/audit/verify` — Verify tenant hash chain and Ed25519 checkpoint signatures.
+- `GET /api/v1/audit/export` — Export offline-verifiable JSON evidence bundle (zero private keys).
+- `GET /api/v1/audit/keys` — List public Ed25519 signing keys only.

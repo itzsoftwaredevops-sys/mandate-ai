@@ -9,4 +9,6 @@ export * from "./audit-writer";
 export * from "./policy-service";
 export * from "./sandbox-tools";
 export * from "./action-gateway";
+export * from "./audit-service";
+export * from "./approval-service";
 export { prisma } from "./db";

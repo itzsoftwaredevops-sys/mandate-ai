@@ -3,3 +3,4 @@ export * from "./schemas";
 export * from "./identity";
 export * from "./policy";
 export * from "./actions";
+export * from "./approvals";
