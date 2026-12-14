@@ -17,6 +17,7 @@
     "@mandate/policy-engine": "*",
     "@mandate/risk-engine": "*",
     "@mandate/shared-types": "*",
+    "@mandate/test-fixtures": "*",
     "@prisma/client": "^6.5.0",
     "zod": "^3.24.2"
   },
