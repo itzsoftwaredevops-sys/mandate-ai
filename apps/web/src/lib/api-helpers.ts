@@ -10,6 +10,7 @@ import {
   MandateError,
   PolicyService,
   PrismaIdentityStore,
+  RiskAndExplanationService,
   UnauthorizedError,
   prisma,
   type AuthenticatedAgent,
@@ -42,6 +43,10 @@ export function getApprovalService(): ApprovalService {
 
 export function getAuditService(): AuditService {
   return new AuditService(prisma);
+}
+
+export function getRiskAndExplanationService(): RiskAndExplanationService {
+  return new RiskAndExplanationService(prisma);
 }
 
 export async function requireHumanOrAgent(

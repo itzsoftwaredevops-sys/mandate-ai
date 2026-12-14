@@ -42,3 +42,9 @@
 - `POST /api/v1/audit/verify` — Verify tenant hash chain and Ed25519 checkpoint signatures.
 - `GET /api/v1/audit/export` — Export offline-verifiable JSON evidence bundle (zero private keys).
 - `GET /api/v1/audit/keys` — List public Ed25519 signing keys only.
+
+## Phase 5 — Risk Intelligence & Advisory Explanations
+- `POST /api/v1/explanations` — Generate an optional, strictly advisory Gemini explanation for an `ACTION`, `EVALUATION`, `APPROVAL`, or `AUDIT_VERIFICATION` target (`policy:read`).
+- `GET /api/v1/actions/:actionId/explanation` — Fetch an advisory explanation for a tenant-scoped action (`?optIn=false` to skip AI).
+- `GET /api/v1/actions/:actionId/risk` — Fetch the deterministic risk breakdown for a tenant-scoped action (`authoritativeForAuthorization: false`).
+- `GET /api/v1/risk/summary` — Fetch aggregated tenant risk band summary (`LOW`, `MODERATE`, `HIGH`, `CRITICAL`).

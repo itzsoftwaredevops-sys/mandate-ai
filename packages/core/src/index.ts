@@ -11,4 +11,6 @@ export * from "./sandbox-tools";
 export * from "./action-gateway";
 export * from "./audit-service";
 export * from "./approval-service";
+export * from "./gemini-advisor";
+export * from "./risk-service";
 export { prisma } from "./db";

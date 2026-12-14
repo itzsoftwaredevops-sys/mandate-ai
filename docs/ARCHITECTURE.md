@@ -78,7 +78,14 @@ Every agent action request enters `POST /api/v1/actions/execute` and passes thro
 - `AuditService` (`packages/core/src/audit-service.ts`) and `@mandate/audit-engine` (`ed25519.ts`, `verify-cli.ts`) provide Ed25519-signed checkpoints, multi-key rotation with historical verification, and offline CLI verification.
 - See [APPROVAL_WORKFLOWS.md](APPROVAL_WORKFLOWS.md) and [CRYPTOGRAPHIC_AUDIT.md](CRYPTOGRAPHIC_AUDIT.md).
 
-## 8. Dependency Selection Rationale
+## 8. Phase 5 Gemini Advisory Intelligence, Risk Intelligence & Developer SDK
+
+- `GeminiAdvisorService` (`packages/core/src/gemini-advisor.ts`) integrates `@google/genai` strictly server-side behind sanitization, `<UNTRUSTED_CONTEXT_DATA>` prompt-injection delimiters, strict Zod output validation, caching, rate limits, and graceful `UNAVAILABLE` degradation.
+- `@mandate/risk-engine` provides reproducible 0–100 weighted scoring with conservative missing-factor fallbacks (`0.50`) and explicit `INSUFFICIENT_DATA` behavioral anomaly reporting.
+- `@mandate/agent-sdk` (`MandateClient`) compiles to ESM + `.d.ts` declarations (`dist/`) with typed errors, runtime response validation, credential redaction, and safe idempotent retry/recovery.
+- See [GEMINI_INTEGRATION.md](GEMINI_INTEGRATION.md), [RISK_ENGINE.md](RISK_ENGINE.md), and [SDK_INTEGRATION.md](SDK_INTEGRATION.md).
+
+## 9. Dependency Selection Rationale
 
 | Concern | Choice | Rationale |
 | --- | --- | --- |

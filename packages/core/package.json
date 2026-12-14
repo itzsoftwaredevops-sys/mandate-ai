@@ -13,6 +13,7 @@
     "db:seed": "tsx ./prisma/seed.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.9.0",
     "@mandate/audit-engine": "*",
     "@mandate/policy-engine": "*",
     "@mandate/risk-engine": "*",

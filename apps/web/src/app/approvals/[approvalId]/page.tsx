@@ -44,6 +44,41 @@ export default function ApprovalDetailPage() {
   const [confirmMode, setConfirmMode] = useState<"approve" | "reject" | null>(null);
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [advisoryLoading, setAdvisoryLoading] = useState(false);
+  const [advisory, setAdvisory] = useState<{
+    status: "AVAILABLE" | "UNAVAILABLE";
+    unavailableReason?: string;
+    unavailableMessage?: string;
+    explanation: {
+      summary: string;
+      decisionExplanation: string;
+      riskInterpretation: string;
+      recommendedActions: string[];
+      confidence: string;
+      limitations: string[];
+    } | null;
+  } | null>(null);
+
+  async function requestAdvisoryExplanation() {
+    setAdvisoryLoading(true);
+    try {
+      const res = await fetch("/api/v1/explanations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          targetType: "APPROVAL",
+          targetId: approvalId,
+          optInAiExplanation: true,
+        }),
+      });
+      const data = (await res.json()) as { advisory?: typeof advisory };
+      if (res.ok && data.advisory) {
+        setAdvisory(data.advisory);
+      }
+    } finally {
+      setAdvisoryLoading(false);
+    }
+  }
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -197,6 +232,45 @@ export default function ApprovalDetailPage() {
                   </div>
                 )}
               </dl>
+            </section>
+
+            <section className="rounded-lg border border-obsidian-700 bg-obsidian-900 p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    Advisory AI Explanation (Gemini)
+                  </h2>
+                  <p className="mt-1 font-mono text-[11px] text-zinc-400">
+                    ADVISORY ONLY — CANNOT APPROVE, REJECT, OR ALTER POLICY / RISK SCORES
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={advisoryLoading}
+                  onClick={() => void requestAdvisoryExplanation()}
+                  className="rounded border border-obsidian-700 bg-obsidian-950 px-3 py-1.5 font-mono text-xs text-zinc-200 hover:border-mint-500 disabled:opacity-50"
+                >
+                  {advisoryLoading ? "Analyzing..." : "Generate Advisory Explanation"}
+                </button>
+              </div>
+
+              {advisory && advisory.status === "UNAVAILABLE" && (
+                <div className="mt-4 rounded border border-obsidian-700 bg-obsidian-950 p-4 font-mono text-xs text-zinc-400">
+                  EXPLANATION UNAVAILABLE ({advisory.unavailableReason}):{" "}
+                  {advisory.unavailableMessage}
+                </div>
+              )}
+
+              {advisory && advisory.status === "AVAILABLE" && advisory.explanation && (
+                <div className="mt-4 space-y-3 rounded border border-obsidian-700 bg-obsidian-950 p-4 text-xs text-zinc-300">
+                  <p className="font-semibold text-zinc-100">{advisory.explanation.summary}</p>
+                  <p>{advisory.explanation.decisionExplanation}</p>
+                  <p className="text-zinc-400">{advisory.explanation.riskInterpretation}</p>
+                  <p className="font-mono text-[11px] text-zinc-500">
+                    CONFIDENCE: {advisory.explanation.confidence} | ADVISORY ONLY
+                  </p>
+                </div>
+              )}
             </section>
 
             {approval.effectiveStatus === "PENDING" && (
