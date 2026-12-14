@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mandate-ai-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mandate
+      POSTGRES_PASSWORD: mandate_dev_password
+      POSTGRES_DB: mandate_ai
+    ports:
+      - "5432:5432"
+    volumes:
+      - mandate_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mandate -d mandate_ai"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mandate_pgdata:

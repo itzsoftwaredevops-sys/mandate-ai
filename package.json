@@ -1,0 +1,32 @@
+{
+  "name": "mandate-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MANDATE AI — The Trust & Control Plane for Autonomous AI Agents",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace=@mandate/web",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspace=@mandate/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:validate": "npm run db:validate --workspace=@mandate/core",
+    "db:generate": "npm run db:generate --workspace=@mandate/core",
+    "db:migrate": "npm run db:migrate --workspace=@mandate/core",
+    "db:seed": "npm run db:seed --workspace=@mandate/core"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.1.1"
+  }
+}

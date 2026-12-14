@@ -1,0 +1,398 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  APPROVER
+  ANALYST
+  VIEWER
+}
+
+enum AgentStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum PolicyDecision {
+  ALLOW
+  DENY
+  REQUIRE_APPROVAL
+}
+
+enum ActionStatus {
+  PENDING_EVALUATION
+  DENIED
+  AWAITING_APPROVAL
+  APPROVED
+  REJECTED
+  EXPIRED
+  EXECUTED
+  EXECUTION_FAILED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CONSUMED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ToolCategory {
+  FINANCE
+  DATABASE
+  CRM
+  COMMUNICATION
+  INTERNAL_API
+  DATA_EXPORT
+}
+
+enum ExecutionStatus {
+  SUCCEEDED
+  FAILED
+  BLOCKED
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String       @map("password_hash")
+  isActive     Boolean      @default(true) @map("is_active")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  memberships       Membership[]
+  decidedApprovals  ApprovalRequest[] @relation("ApprovalDecider")
+  publishedVersions PolicyVersion[]   @relation("PolicyPublisher")
+
+  @@map("users")
+}
+
+model Organization {
+  id                     String   @id @default(cuid())
+  slug                   String   @unique
+  name                   String
+  riskApprovalThreshold  Int      @default(70) @map("risk_approval_threshold")
+  riskWeightsJson        Json?    @map("risk_weights_json")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  memberships      Membership[]
+  agents           Agent[]
+  agentCredentials AgentCredential[]
+  tools            Tool[]
+  policies         Policy[]
+  policyVersions   PolicyVersion[]
+  actionRequests   ActionRequest[]
+  evaluations      Evaluation[]
+  riskAssessments  RiskAssessment[]
+  approvalRequests ApprovalRequest[]
+  executionRecords ExecutionRecord[]
+  auditEvents      AuditEvent[]
+  auditCheckpoints AuditCheckpoint[]
+  apiKeys          ApiKey[]
+
+  @@map("organizations")
+}
+
+model Membership {
+  id             String         @id @default(cuid())
+  organizationId String         @map("organization_id")
+  userId         String         @map("user_id")
+  role           MembershipRole @default(VIEWER)
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model Agent {
+  id                 String      @id @default(cuid())
+  organizationId     String      @map("organization_id")
+  slug               String
+  name               String
+  description        String?
+  status             AgentStatus @default(ACTIVE)
+  roles              String[]    @default([])
+  allowedToolSlugs   String[]    @default([]) @map("allowed_tool_slugs")
+  rateLimitPerMinute Int         @default(30) @map("rate_limit_per_minute")
+  dailyQuota         Int         @default(1000) @map("daily_quota")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  credentials      AgentCredential[]
+  actionRequests   ActionRequest[]
+  approvalRequests ApprovalRequest[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, status])
+  @@map("agents")
+}
+
+model AgentCredential {
+  id             String    @id @default(cuid())
+  organizationId String    @map("organization_id")
+  agentId        String    @map("agent_id")
+  label          String
+  keyPrefix      String    @map("key_prefix")
+  secretHash     String    @map("secret_hash")
+  lastUsedAt     DateTime? @map("last_used_at")
+  expiresAt      DateTime? @map("expires_at")
+  revokedAt      DateTime? @map("revoked_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  agent        Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([keyPrefix])
+  @@index([organizationId, agentId])
+  @@map("agent_credentials")
+}
+
+model Tool {
+  id                    String       @id @default(cuid())
+  organizationId        String       @map("organization_id")
+  slug                  String
+  name                  String
+  description           String?
+  category              ToolCategory
+  isEnabled             Boolean      @default(true) @map("is_enabled")
+  isSandboxOnly         Boolean      @default(true) @map("is_sandbox_only")
+  permissionSensitivity Float        @default(0.3) @map("permission_sensitivity")
+  dataSensitivity       Float        @default(0.3) @map("data_sensitivity")
+  reversibilityRisk     Float        @default(0.3) @map("reversibility_risk")
+  parameterSchemaJson   Json?        @map("parameter_schema_json")
+  createdAt             DateTime     @default(now()) @map("created_at")
+  updatedAt             DateTime     @updatedAt @map("updated_at")
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actionRequests ActionRequest[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, isEnabled])
+  @@map("tools")
+}
+
+model Policy {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  slug           String
+  name           String
+  description    String?
+  isEnabled      Boolean  @default(true) @map("is_enabled")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  versions     PolicyVersion[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, isEnabled])
+  @@map("policies")
+}
+
+model PolicyVersion {
+  id            String    @id @default(cuid())
+  organizationId String   @map("organization_id")
+  policyId      String    @map("policy_id")
+  versionNumber Int       @map("version_number")
+  documentJson  Json      @map("document_json")
+  documentHash  String    @map("document_hash")
+  isActive      Boolean   @default(false) @map("is_active")
+  publishedById String?   @map("published_by_id")
+  publishedAt   DateTime? @map("published_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy       Policy       @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  publishedBy  User?        @relation("PolicyPublisher", fields: [publishedById], references: [id], onDelete: SetNull)
+
+  @@unique([policyId, versionNumber])
+  @@index([organizationId, isActive])
+  @@map("policy_versions")
+}
+
+model ActionRequest {
+  id             String       @id @default(cuid())
+  organizationId String       @map("organization_id")
+  agentId        String       @map("agent_id")
+  toolId         String?      @map("tool_id")
+  toolSlug       String       @map("tool_slug")
+  idempotencyKey String       @map("idempotency_key")
+  parametersJson Json         @map("parameters_json")
+  contextJson    Json?        @map("context_json")
+  payloadHash    String       @map("payload_hash")
+  status         ActionStatus @default(PENDING_EVALUATION)
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  agent            Agent             @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  tool             Tool?             @relation(fields: [toolId], references: [id], onDelete: SetNull)
+  evaluations      Evaluation[]
+  riskAssessments  RiskAssessment[]
+  approvalRequests ApprovalRequest[]
+  executionRecords ExecutionRecord[]
+
+  @@unique([organizationId, agentId, idempotencyKey])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, status])
+  @@map("action_requests")
+}
+
+model Evaluation {
+  id                String         @id @default(cuid())
+  organizationId    String         @map("organization_id")
+  actionRequestId   String         @map("action_request_id")
+  decision          PolicyDecision
+  reason            String
+  defaultDenied     Boolean        @default(false) @map("default_denied")
+  matchedRulesJson  Json           @map("matched_rules_json")
+  policyVersionIds  String[]       @default([]) @map("policy_version_ids")
+  createdAt         DateTime       @default(now()) @map("created_at")
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actionRequest ActionRequest @relation(fields: [actionRequestId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, actionRequestId])
+  @@map("evaluations")
+}
+
+model RiskAssessment {
+  id              String    @id @default(cuid())
+  organizationId  String    @map("organization_id")
+  actionRequestId String    @map("action_request_id")
+  score           Int
+  level           RiskLevel
+  weightsJson     Json      @map("weights_json")
+  breakdownJson   Json      @map("breakdown_json")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actionRequest ActionRequest @relation(fields: [actionRequestId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, actionRequestId])
+  @@index([organizationId, score])
+  @@map("risk_assessments")
+}
+
+model ApprovalRequest {
+  id               String         @id @default(cuid())
+  organizationId   String         @map("organization_id")
+  actionRequestId  String         @map("action_request_id")
+  agentId          String         @map("agent_id")
+  payloadHash      String         @map("payload_hash")
+  policyVersionIds String[]       @default([]) @map("policy_version_ids")
+  status           ApprovalStatus @default(PENDING)
+  reason           String
+  decidedById      String?        @map("decided_by_id")
+  decisionNote     String?        @map("decision_note")
+  decidedAt        DateTime?      @map("decided_at")
+  expiresAt        DateTime       @map("expires_at")
+  consumedAt       DateTime?      @map("consumed_at")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actionRequest ActionRequest @relation(fields: [actionRequestId], references: [id], onDelete: Cascade)
+  agent         Agent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  decidedBy     User?         @relation("ApprovalDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, expiresAt])
+  @@index([organizationId, actionRequestId])
+  @@map("approval_requests")
+}
+
+model ExecutionRecord {
+  id              String          @id @default(cuid())
+  organizationId  String          @map("organization_id")
+  actionRequestId String          @map("action_request_id")
+  approvalId      String?         @map("approval_id")
+  status          ExecutionStatus
+  sandboxTool     String          @map("sandbox_tool")
+  outputJson      Json?           @map("output_json")
+  errorMessage    String?         @map("error_message")
+  durationMs      Int             @default(0) @map("duration_ms")
+  executedAt      DateTime        @default(now()) @map("executed_at")
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actionRequest ActionRequest @relation(fields: [actionRequestId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, actionRequestId])
+  @@map("execution_records")
+}
+
+model AuditEvent {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  sequenceNumber Int      @map("sequence_number")
+  eventType      String   @map("event_type")
+  actorType      String   @map("actor_type")
+  actorId        String   @map("actor_id")
+  resourceType   String   @map("resource_type")
+  resourceId     String   @map("resource_id")
+  payloadJson    Json     @map("payload_json")
+  previousHash   String   @map("previous_hash")
+  eventHash      String   @map("event_hash")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sequenceNumber])
+  @@index([organizationId, eventType])
+  @@index([organizationId, createdAt])
+  @@map("audit_events")
+}
+
+model AuditCheckpoint {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  upToSequence   Int      @map("up_to_sequence")
+  headHash       String   @map("head_hash")
+  signature      String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, upToSequence])
+  @@map("audit_checkpoints")
+}
+
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String    @map("organization_id")
+  name           String
+  keyPrefix      String    @unique @map("key_prefix")
+  secretHash     String    @map("secret_hash")
+  scopes         String[]  @default([])
+  lastUsedAt     DateTime? @map("last_used_at")
+  expiresAt      DateTime? @map("expires_at")
+  revokedAt      DateTime? @map("revoked_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("api_keys")
+}
