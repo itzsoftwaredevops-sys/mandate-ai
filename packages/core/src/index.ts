@@ -15,4 +15,5 @@ export * from "./gemini-advisor";
 export * from "./risk-service";
 export * from "./dashboard-service";
 export * from "./arena-service";
+export * from "./rate-limit";
 export { prisma } from "./db";

@@ -36,7 +36,7 @@ export type ToolCategory = z.infer<typeof ToolCategorySchema>;
 
 export const ExecuteActionRequestSchema = z.object({
   toolSlug: z.string().min(1).max(128).regex(/^[a-z0-9._-]+$/i),
-  parameters: z.record(z.unknown()).default({}),
+  parameters: z.record(z.string(), z.unknown()).default({}),
   idempotencyKey: z.string().min(8).max(128),
   approvalId: z.string().min(1).max(128).optional(),
   context: z

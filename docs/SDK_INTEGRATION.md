@@ -21,3 +21,7 @@
 
 ## 5. Runnable Example
 See [packages/agent-sdk/examples/basic-usage.ts](../packages/agent-sdk/examples/basic-usage.ts).
+
+
+## Phase 7.2 SDK Update (`v1.0.0-rc.2`)
+- `@mandate/agent-sdk@1.0.0-rc.2` upgraded to `zod@^4.6.7` (resolving `GHSA-mrhx-c7xc-m3w5` in SDK runtime response validation) with zero public API breaking changes.

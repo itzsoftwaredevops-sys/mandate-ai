@@ -1,6 +1,6 @@
 {
   "name": "mandate-ai",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "private": true,
   "description": "MANDATE AI — The Trust & Control Plane for Autonomous AI Agents",
   "workspaces": [
@@ -25,6 +25,7 @@
     "audit:verify-file": "tsx packages/audit-engine/src/verify-cli.ts"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^22.13.10",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",

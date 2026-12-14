@@ -19,7 +19,11 @@ import {
   type UpdateAgentRequest,
   type UpdateMemberRoleRequest,
 } from "@mandate/shared-types";
-import { generateCredentialToken, hashSecret, verifySecret } from "./crypto";
+import {
+  generateCredentialTokenAsync,
+  hashSecretAsync,
+  verifySecretAsync,
+} from "./crypto";
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from "./errors";
 import type {
   AgentCredentialRecord,
@@ -29,7 +33,12 @@ import type {
   OrganizationRecord,
 } from "./identity-store";
 import { assertCanManageRole, assertPermission } from "./rbac";
-import { createSessionToken, verifySessionToken } from "./session";
+import {
+  DEFAULT_SESSION_TTL_SECONDS,
+  createSessionToken,
+  hashSessionToken,
+  verifySessionToken,
+} from "./session";
 
 const AGENT_TOKEN_PREFIX = "mdt_ag";
 // Precomputed dummy scrypt hash used when a login email does not exist to equalize timing.
@@ -121,7 +130,7 @@ export class IdentityService {
       orgSlug = `${orgSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
     }
 
-    const passwordHash = hashSecret(input.password);
+    const passwordHash = await hashSecretAsync(input.password);
     const { user, organization } = await this.store.createUserWithOrganization({
       email: input.email,
       name: input.name,
@@ -130,10 +139,17 @@ export class IdentityService {
       organizationSlug: orgSlug,
     });
 
+    const nowMs = Date.now();
     const sessionToken = createSessionToken(
-      { userId: user.id, organizationId: organization.id },
+      { userId: user.id, organizationId: organization.id, nowMs },
       this.sessionSecret
     );
+    await this.store.createSession({
+      userId: user.id,
+      organizationId: organization.id,
+      tokenHash: hashSessionToken(sessionToken),
+      expiresAt: new Date(nowMs + DEFAULT_SESSION_TTL_SECONDS * 1000),
+    });
 
     return {
       sessionToken,
@@ -152,7 +168,10 @@ export class IdentityService {
     const input = LoginRequestSchema.parse(rawInput);
     const user = await this.store.findUserByEmail(input.email);
 
-    const passwordValid = verifySecret(input.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    const passwordValid = await verifySecretAsync(
+      input.password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH
+    );
     if (!user || !user.isActive || !passwordValid) {
       throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
     }
@@ -170,10 +189,17 @@ export class IdentityService {
       throw new ForbiddenError("User is not a member of the requested organization");
     }
 
+    const nowMs = Date.now();
     const sessionToken = createSessionToken(
-      { userId: user.id, organizationId: selected.organizationId },
+      { userId: user.id, organizationId: selected.organizationId, nowMs },
       this.sessionSecret
     );
+    await this.store.createSession({
+      userId: user.id,
+      organizationId: selected.organizationId,
+      tokenHash: hashSessionToken(sessionToken),
+      expiresAt: new Date(nowMs + DEFAULT_SESSION_TTL_SECONDS * 1000),
+    });
 
     return {
       sessionToken,
@@ -183,8 +209,30 @@ export class IdentityService {
     };
   }
 
+  async logoutSession(token: string, nowMs: number = Date.now()): Promise<{ revoked: boolean }> {
+    if (!token || typeof token !== "string") {
+      return { revoked: false };
+    }
+    const tokenHash = hashSessionToken(token);
+    const revoked = await this.store.revokeSessionByTokenHash(tokenHash, new Date(nowMs));
+    return { revoked };
+  }
+
   async resolveSession(token: string, nowMs: number = Date.now()): Promise<AuthenticatedHuman> {
     const claims = verifySessionToken(token, this.sessionSecret, nowMs);
+    const sessionRecord = await this.store.findSessionByTokenHash(hashSessionToken(token));
+    if (
+      !sessionRecord ||
+      sessionRecord.revokedAt !== null ||
+      sessionRecord.userId !== claims.sub ||
+      sessionRecord.organizationId !== claims.orgId
+    ) {
+      throw new UnauthorizedError("Session has been revoked or is invalid", "SESSION_REVOKED");
+    }
+    if (sessionRecord.expiresAt.getTime() <= nowMs) {
+      throw new UnauthorizedError("Session expired", "SESSION_EXPIRED");
+    }
+
     const user = await this.store.findUserById(claims.sub);
     if (!user || !user.isActive) {
       throw new UnauthorizedError("User account is inactive or missing");
@@ -391,7 +439,8 @@ export class IdentityService {
       throw new ConflictError("Cannot issue credentials for a revoked agent", "AGENT_REVOKED");
     }
 
-    const { rawToken, keyPrefix, secretHash } = generateCredentialToken(AGENT_TOKEN_PREFIX);
+    const { rawToken, keyPrefix, secretHash } =
+      await generateCredentialTokenAsync(AGENT_TOKEN_PREFIX);
     const expiresAt = input.expiresInDays
       ? new Date(nowMs + input.expiresInDays * 24 * 60 * 60 * 1000)
       : null;
@@ -462,7 +511,8 @@ export class IdentityService {
       throw new NotFoundError("Agent credential not found");
     }
 
-    const { rawToken, keyPrefix, secretHash } = generateCredentialToken(AGENT_TOKEN_PREFIX);
+    const { rawToken, keyPrefix, secretHash } =
+      await generateCredentialTokenAsync(AGENT_TOKEN_PREFIX);
     const expiresAt = input.expiresInDays
       ? new Date(nowMs + input.expiresInDays * 24 * 60 * 60 * 1000)
       : existing.expiresAt;
@@ -503,7 +553,7 @@ export class IdentityService {
       throw new UnauthorizedError("Invalid agent credential", "INVALID_AGENT_CREDENTIAL");
     }
 
-    if (!verifySecret(rawToken, credential.secretHash)) {
+    if (!(await verifySecretAsync(rawToken, credential.secretHash))) {
       throw new UnauthorizedError("Invalid agent credential", "INVALID_AGENT_CREDENTIAL");
     }
 

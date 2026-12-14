@@ -1,6 +1,6 @@
 {
   "name": "@mandate/agent-sdk",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "private": true,
   "description": "Typed TypeScript SDK for autonomous AI agents integrating with the MANDATE AI Action Gateway",
   "type": "module",
@@ -22,6 +22,6 @@
   },
   "dependencies": {
     "@mandate/shared-types": "*",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   }
 }

@@ -19,6 +19,8 @@ build/
 .mandate-keys/
 *.pem
 *.key
+test-results/
+playwright-report/
 
 # Testing & coverage
 coverage/

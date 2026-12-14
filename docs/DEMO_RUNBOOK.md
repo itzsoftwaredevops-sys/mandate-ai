@@ -19,3 +19,8 @@
     ```bash
     npm run audit:verify-file -- ./mandate-audit-evidence.json
     ```
+
+
+## Phase 7.2 Verification Commands (`v1.0.0-rc.2`)
+- **Reproducible Benchmarks (Disposable DB):** `npx tsx scripts/benchmark-rc2.ts`
+- **Live Browser E2E Suite (Chrome):** `npx playwright test` (automatically builds/serves production server on `127.0.0.1:3005` and verifies live headers, `413`, Arena, RBAC, and logout revocation).

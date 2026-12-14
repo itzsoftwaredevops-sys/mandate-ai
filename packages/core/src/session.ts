@@ -1,10 +1,11 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { UnauthorizedError } from "./errors";
 
 export const MANDATE_SESSION_COOKIE = "mandate_session";
-const DEFAULT_TTL_SECONDS = 60 * 60 * 12; // 12 hours
+export const DEFAULT_SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
 
 export interface SessionPayload {
+  jti: string;
   sub: string;
   orgId: string;
   iat: number;
@@ -18,17 +19,22 @@ function assertSecret(secret: string): void {
 }
 
 function signEncoded(encodedPayload: string, secret: string): string {
-  return createHmac("sha256", secret).update(`v1.${encodedPayload}`, "utf8").digest("base64url");
+  return createHmac("sha256", secret).update(`v2.${encodedPayload}`, "utf8").digest("base64url");
+}
+
+export function hashSessionToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
 export function createSessionToken(
-  input: { userId: string; organizationId: string; ttlSeconds?: number; nowMs?: number },
+  input: { userId: string; organizationId: string; ttlSeconds?: number; nowMs?: number; jti?: string },
   secret: string
 ): string {
   assertSecret(secret);
   const nowSec = Math.floor((input.nowMs ?? Date.now()) / 1000);
-  const ttl = input.ttlSeconds ?? DEFAULT_TTL_SECONDS;
+  const ttl = input.ttlSeconds ?? DEFAULT_SESSION_TTL_SECONDS;
   const payload: SessionPayload = {
+    jti: input.jti ?? randomBytes(16).toString("hex"),
     sub: input.userId,
     orgId: input.organizationId,
     iat: nowSec,
@@ -36,7 +42,7 @@ export function createSessionToken(
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const signature = signEncoded(encodedPayload, secret);
-  return `v1.${encodedPayload}.${signature}`;
+  return `v2.${encodedPayload}.${signature}`;
 }
 
 export function verifySessionToken(
@@ -49,7 +55,13 @@ export function verifySessionToken(
     throw new UnauthorizedError("Invalid session token");
   }
   const parts = token.split(".");
-  if (parts.length !== 3 || parts[0] !== "v1") {
+  if (parts.length === 3 && parts[0] === "v1") {
+    throw new UnauthorizedError(
+      "Legacy session token invalidated; please sign in again",
+      "LEGACY_SESSION_INVALIDATED"
+    );
+  }
+  if (parts.length !== 3 || parts[0] !== "v2") {
     throw new UnauthorizedError("Malformed session token");
   }
   const encodedPayload = parts[1];
@@ -75,6 +87,8 @@ export function verifySessionToken(
   if (
     !parsed ||
     typeof parsed !== "object" ||
+    typeof (parsed as SessionPayload).jti !== "string" ||
+    (parsed as SessionPayload).jti.length < 16 ||
     typeof (parsed as SessionPayload).sub !== "string" ||
     typeof (parsed as SessionPayload).orgId !== "string" ||
     typeof (parsed as SessionPayload).iat !== "number" ||

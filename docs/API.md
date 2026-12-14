@@ -58,3 +58,10 @@
 - `GET /api/v1/arena/runs` — List persisted Arena run history and derived security metrics.
 - `GET /api/v1/arena/runs/:runId` — Fetch a tenant-scoped Arena run record.
 - `GET /api/v1/arena/runs/:runId/evidence` — Fetch linked action, evaluation, risk, approval, and timeline evidence for an Arena run.
+
+
+## Phase 7.2 API Security Updates (`v1.0.0-rc.2`)
+- **Global JSON Body Limit (`F-14`):** All JSON endpoints enforce a `256 KiB` UTF-8 byte cap via bounded stream reading (`413 PAYLOAD_TOO_LARGE`), require `application/json` when `Content-Type` is provided (`415 UNSUPPORTED_MEDIA_TYPE`), and return `400 INVALID_JSON` on malformed payloads.
+- **Revocable Sessions (`F-11`):** `POST /api/v1/auth/logout` revokes the server-side `user_sessions` row (`{ status: "signed_out", revoked: true }`) and sets `Cache-Control: no-store`. Subsequent requests using a revoked token return `401 SESSION_REVOKED`.
+- **Auth Rate-Limit Headers (`F-07`):** `429 AUTH_RATE_LIMITED` responses include a `Retry-After` header (in seconds).
+- **Health Version:** `GET /api/v1/health` reports `version: "1.0.0-rc.2"`.

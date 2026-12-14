@@ -32,7 +32,7 @@ export const GatewayActionRequestSchema = z
       .max(128)
       .regex(/^[a-z0-9._:-]+$/i, "Invalid action identifier")
       .default("execute"),
-    input: z.record(z.unknown()).default({}),
+    input: z.record(z.string(), z.unknown()).default({}),
     idempotencyKey: z
       .string()
       .trim()
@@ -70,7 +70,7 @@ export const GatewayEvaluateActionRequestSchema = z
       .max(128)
       .regex(/^[a-z0-9._:-]+$/i, "Invalid action identifier")
       .default("execute"),
-    input: z.record(z.unknown()).default({}),
+    input: z.record(z.string(), z.unknown()).default({}),
     correlationId: z.string().trim().min(1).max(128).optional(),
     resource: z.string().trim().min(1).max(256).optional(),
     context: z

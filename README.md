@@ -87,3 +87,11 @@ MANDATE AI `v1.0.0-rc.1` is a **locally verified release candidate**—not a pub
 - **Dependencies:** `npm audit --omit=dev` has 0 critical production advisories and known semver-major advisories in Next 15 / Zod 3 tracked for post-RC upgrade.
 
 See [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md), [INDEPENDENT_VERIFICATION_REPORT.md](INDEPENDENT_VERIFICATION_REPORT.md), [PERFORMANCE_BENCHMARK_REPORT.md](PERFORMANCE_BENCHMARK_REPORT.md), and [PHASE_7_CLOSURE_REPORT.md](PHASE_7_CLOSURE_REPORT.md).
+
+
+## Phase 7.2 Updates (`v1.0.0-rc.2`)
+- **Revocable Sessions (`F-11`):** Human sessions now persist SHA-256 `tokenHash` rows in `user_sessions` (migration `20261214074500_phase7_2_revocable_sessions`); `POST /api/v1/auth/logout` revokes sessions server-side and legacy `v1` tokens are invalidated.
+- **Global HTTP Request-Body Limit (`F-14`):** `parseJsonBody()` enforces a bounded `256 KiB` UTF-8 stream limit (`413 PAYLOAD_TOO_LARGE`, `415 UNSUPPORTED_MEDIA_TYPE`, `400 INVALID_JSON`).
+- **Zod 4.6.7 (`DEP-01`):** Upgraded `zod` across all 6 workspaces (`0` runtime-reachable advisories in `npm audit --omit=dev`).
+- **Async `scrypt` (`F-12`) & Provider Interfaces (`F-13`):** Password and credential hashing uses non-blocking `crypto.scrypt`; `RateLimitStore` interface added in `packages/core/src/rate-limit.ts`.
+- **Reproducible Benchmarks & Browser E2E (`F-16`):** Run `npx tsx scripts/benchmark-rc2.ts` and `npx playwright test`. See [PHASE_7_2_CLOSURE_REPORT.md](PHASE_7_2_CLOSURE_REPORT.md).

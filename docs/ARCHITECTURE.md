@@ -101,3 +101,9 @@ Every agent action request enters `POST /api/v1/actions/execute` and passes thro
 | Validation | Zod 3 | Shared runtime + compile-time schemas across API, SDK, policy DSL, and env config. |
 | Testing | Vitest 3 + Playwright | Fast pure-TS unit/integration tests + real browser E2E for dashboard and Arena. |
 | Typography | Inter / Space Grotesk + IBM Plex Mono | Editorial clarity with monospaced technical values, hashes, and policy payloads. |
+
+
+## Phase 7.2 Architecture Updates (`v1.0.0-rc.2`)
+- **Bounded HTTP Ingress (`apps/web/src/lib/api-helpers.ts`):** `readBoundedUtf8Body()` enforces a `256 KiB` byte ceiling with early `ReadableStream` cancellation prior to `JSON.parse()` and Zod 4 validation.
+- **Database-Backed Session Store (`user_sessions`):** Stores SHA-256 hashes of `v2` CSPRNG `jti` session tokens for instant per-session server-side revocation on logout (`docs/security/phase-7.2/SESSION_SECURITY.md`).
+- **Non-Blocking KDF & Provider-Neutral Boundaries:** `IdentityService` uses async `crypto.scrypt`; `RateLimitStore` (`packages/core/src/rate-limit.ts`) and `AuditKeyProvider` (`packages/core/src/audit-service.ts`) define provider-neutral interfaces for future Redis/PostgreSQL rate limiting and KMS/HSM signing.

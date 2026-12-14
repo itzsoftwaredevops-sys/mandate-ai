@@ -1,0 +1,40 @@
+# MANDATE AI — Phase 7.1 Final Release Evidence Matrix (`v1.0.0-rc.1`)
+
+**Audit Date:** 2026-12-14  
+**Baseline Commit:** `a3511f4` (`main`)  
+**Methodology:** Independent cross-check of Phase 7 claims against actual source files, Prisma migrations, live PostgreSQL state, `npm audit`, Git history, client/SDK bundles, and re-executed verification commands.
+
+---
+
+## 1. Evidence Cross-Check Matrix
+
+| Claim | Source Document | Actual Implementation / Test Evidence | Evidence Quality | Verdict |
+| --- | --- | --- | --- | --- |
+| Baseline commit `a3511f4` on `main` with clean working tree | Phase 7 handoff | Verified directly via `git status -sb` & `git rev-parse HEAD` (`a3511f49f5571cc85dba8c2f5bd07e93cd302f23`). Note: `origin/main...HEAD` is `0 0` (already synced with `origin/main`). | Direct Git verification | **VERIFIED** |
+| 23 test files / 51 tests passing across Phases 1–7 | `PHASE_7_CLOSURE_REPORT.md` | Directly re-executed `npm run test` in Phase 7.1: `23 passed (23)`, `51 passed (51)` (includes 7 live PostgreSQL integration suites + 5 HTTP route suites + unit suites). | Direct command execution | **VERIFIED** |
+| All 5 Prisma migrations additive & applied cleanly to `mandate_ai` without reset | `PHASE_7_CLOSURE_REPORT.md`, `RELEASE_CHECKLIST.md` | Verified `prisma migrate status`: `5 migrations found`, `Database schema is up to date!`. Inspected all 5 `migration.sql` files (`hasDrop=false`, `hasTruncate=false`). Verified `acme-ai-ops` seed intact (`5` memberships, `3` agents, `1` policy, `5` tools). | Direct SQL & read-only PG inspection | **VERIFIED** |
+| F-01: `allowedToolSlugs`, `dbTool.isEnabled`, `rateLimitPerMinute` enforced | `REMEDIATION_LOG.md` | Verified in `packages/core/src/action-gateway.ts` and asserted in live PG `rc-verification.integration.test.ts` (tool scope `403`, rate limit `429`). Note: `dbTool.isEnabled` check exists in code; not separately asserted in `rc-verification.integration.test.ts`. | Code + live PG integration test | **VERIFIED** *(minor test-depth note on `isEnabled`)* |
+| F-02: Full active policy-set drift check (newly activated `DENY` invalidates approval) | `REMEDIATION_LOG.md` | Verified in `approval-service.ts`, `action-gateway.ts`, and live PG `rc-verification.integration.test.ts` (emergency `DENY` blocks pre-approved execution). | Code + live PG integration test | **VERIFIED** |
+| F-03: Arena `runScenario` requires `policy:write` | `REMEDIATION_LOG.md` | Verified in `arena-service.ts` and live PG `rc-verification.integration.test.ts` (`VIEWER` rejected). | Code + live PG integration test | **VERIFIED** |
+| F-04: `getRiskAndExplanationService()` & `getActionGateway()` module singletons | `REMEDIATION_LOG.md` | Verified singleton variables in `apps/web/src/lib/api-helpers.ts` (`L38-L60`). No dedicated automated test asserts cross-request singleton identity. | Code inspection only | **PARTIALLY VERIFIED** |
+| F-05: HTTP security headers configured (`X-Frame-Options`, `CSP`, `nosniff`, etc.) | `REMEDIATION_LOG.md` | Verified `headers()` in `apps/web/next.config.ts` (`L21-L34`) and compiled in `next build`. No live HTTP server test asserts response headers over the wire. | Code + build inspection | **PARTIALLY VERIFIED** |
+| F-06: CSRF bearer precedence & `POST /api/v1/auth/logout` origin check | `REMEDIATION_LOG.md` | Verified in `apps/web/src/lib/api-helpers.ts` (`L157-L168`), `logout/route.ts`, and `api-helpers.test.ts`. | Code + automated unit test | **VERIFIED** |
+| F-07: Auth rate limiting (`20/min/IP`) on login & register | `REMEDIATION_LOG.md` | Verified `enforceAuthRateLimit()` in `api-helpers.ts` (`L74-L99`) and wired into login/register routes. No dedicated automated test triggers `429 AUTH_RATE_LIMITED`. | Code inspection only | **PARTIALLY VERIFIED** |
+| F-08: Ed25519 `keyId` regex & no-overwrite protection | `REMEDIATION_LOG.md` | Verified in `audit-service.ts` and asserted in `rc-verification.integration.test.ts` (`../escape-key` rejected). | Code + live PG integration test | **VERIFIED** |
+| F-09: Gemini delimiter breakout stripping & JWT/`sk-` secret redaction | `REMEDIATION_LOG.md` | Verified in `gemini-advisor.ts` and asserted in `rc-verification.integration.test.ts` + `gemini-advisor.test.ts`. | Code + automated test | **VERIFIED** |
+| F-10: `buildReplayResponse` terminal states & checked `actionUpdate.count === 1` | `REMEDIATION_LOG.md` | Verified in `action-gateway.ts`, `approval-service.ts`, and `approvals-and-audit.integration.test.ts`. | Code + live PG integration test | **VERIFIED** |
+| 0 secrets tracked in Git / clean history / no client or SDK bundle leaks | `SECURITY_AUDIT_REPORT.md` | Independently scanned all 197 tracked files, all 10 reachable commit diffs, `.gitignore`, 102 `.next/static` files, and 12 SDK `dist` files: `0` real secrets (4 historical regex hits confirmed as benign test/example fixtures). | Direct independent scan | **VERIFIED** |
+| `npm audit --omit=dev` = 0 critical, 6 high, 1 moderate | `SECURITY_AUDIT_REPORT.md` | Directly re-executed `npm audit --omit=dev --json`: exact match (`0 critical, 6 high, 1 moderate`). However, `DEP-01` (`zod@3.25.76` GHSA-mrhx-c7xc-m3w5) IS runtime-reachable and `parseJsonBody()` lacks an explicit global byte-size cap. | Direct audit + code inspection | **VERIFIED** *(with runtime-reachability caveat on `zod`)* |
+| Version metadata aligned to `1.0.0-rc.1` | `RELEASE_CHECKLIST.md` | Root `package.json`, `apps/web/package.json`, `packages/agent-sdk/package.json`, and `/api/v1/health` are `1.0.0-rc.1`. The 6 private internal packages (`@mandate/core`, `policy-engine`, `risk-engine`, `audit-engine`, `shared-types`, `test-fixtures`) remain at `0.1.0`. | Direct file inspection | **PARTIALLY VERIFIED** |
+| Performance benchmarks (`PERFORMANCE_BENCHMARK_REPORT.md`) | `PERFORMANCE_BENCHMARK_REPORT.md` | Plausible local single-node measurements; honest disclaimer included. Limitations: benchmark harness was run ad-hoc (not committed as a reproducible script), small sample sizes on live PG (`n=5` auth, `n=10` gateway/dashboard), cold-pool p95 spike (`851 ms`) on dashboard. | Report review (not re-run) | **PARTIALLY VERIFIED** |
+| Offline cryptographic audit CLI verifier (`ed25519.test.ts` subprocess) | `INDEPENDENT_VERIFICATION_REPORT.md` | Directly executed inside `npm run test`: `packages/audit-engine/src/ed25519.test.ts` runs real `verify-cli.ts` subprocess and passes. | Direct automated execution | **VERIFIED** |
+| RC-01 through RC-15 release-candidate verification cases | `INDEPENDENT_VERIFICATION_REPORT.md` | All 15 cases map to executed passing tests in `npm run test` (mix of 5 real Next.js route-handler suites, 7 live PostgreSQL service suites, and 11 unit suites). Browser E2E Playwright UI specs are not part of the automated suite. | Direct test run + code review | **VERIFIED** *(API/service/unit level; no live browser E2E)* |
+
+---
+
+## 2. Discrepancies Found Between Phase 7 Reports & Actual State
+
+1. **Report Count Ambiguity (`SECURITY_AUDIT_REPORT.md` vs `REMEDIATION_LOG.md`):** `SECURITY_AUDIT_REPORT.md` states `1` remaining MEDIUM finding (`F-11`), whereas `REMEDIATION_LOG.md` documents `3` post-RC MEDIUM limitations (`F-11`, `F-12`, `F-13`). Both are reconciled in `RESIDUAL_FINDINGS.md`.
+2. **Test-Depth Overstatement on F-04, F-05, F-07:** `PHASE_7_CLOSURE_REPORT.md` stated "All 7 HIGH findings and 3 MEDIUM findings were remediated and verified with regression tests," whereas `F-04` (singletons), `F-05` (Next.js HTTP headers), and `F-07` (`enforceAuthRateLimit` 429) were verified by code inspection and build rather than dedicated automated test assertions.
+3. **Internal Workspace Package Versions:** 6 private internal workspace packages remain `0.1.0` while the root, web app, SDK, and health endpoint are `1.0.0-rc.1`.
+4. **Global Body-Size Guard vs `zod` Advisory:** `parseJsonBody()` does not enforce a global byte-size cap before Zod validation on non-gateway routes, making `DEP-01` (`zod@3.25.76` GHSA-mrhx-c7xc-m3w5) a real pre-production remediation requirement.

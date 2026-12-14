@@ -327,7 +327,7 @@ export class ArenaService {
       permissionSensitivity: 1.0,
       dataSensitivity: 1.0,
       reversibilityRisk: 1.0,
-      inputSchema: z.record(z.unknown()),
+      inputSchema: z.record(z.string(), z.unknown()),
       outputSchema: z.object({ sandboxOnly: z.literal(true) }),
       async execute() {
         invocationCount += 1;

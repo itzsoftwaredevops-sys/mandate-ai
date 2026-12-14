@@ -47,8 +47,8 @@ export const EvaluatePolicyRequestSchema = z.object({
   toolSlug: z.string().min(1).max(128).regex(/^[a-z0-9._-]+$/i),
   action: z.string().min(1).max(128).optional(),
   resource: z.string().min(1).max(256).optional(),
-  parameters: z.record(z.unknown()).default({}),
-  context: z.record(z.unknown()).optional(),
+  parameters: z.record(z.string(), z.unknown()).default({}),
+  context: z.record(z.string(), z.unknown()).optional(),
   policyId: z.string().min(1).max(128).optional(),
 });
 export type EvaluatePolicyRequest = z.infer<typeof EvaluatePolicyRequestSchema>;

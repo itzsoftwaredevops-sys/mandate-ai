@@ -34,3 +34,10 @@
 ## 3. Non-Goals / Explicit Sandbox Boundaries (Hackathon Scope)
 - All executable tools are **deterministic sandbox simulators** (no real bank transfers, no destructive production database mutations, no external side effects).
 - Local development uses PostgreSQL; production deployment requires TLS termination, managed secret storage, and rotated HMAC/session secrets.
+
+
+## Phase 7.2 Threat Model Updates (`v1.0.0-rc.2`)
+- **HTTP Payload Exhaustion (`F-14` / `DEP-01`):** Mitigated by bounded `256 KiB` stream-reading JSON parsing (`413 PAYLOAD_TOO_LARGE`) AND upgrading `zod` to `4.6.7` (`GHSA-mrhx-c7xc-m3w5` resolved).
+- **Post-Logout Session Replay (`F-11`):** Mitigated by server-side `user_sessions` revocation (`401 SESSION_REVOKED`) and invalidation of legacy stateless `v1` tokens.
+- **Event-Loop Starvation via Auth Bursts (`F-12`):** Mitigated by async `crypto.scrypt` plus per-IP `enforceAuthRateLimit` (`20/min`, `429` + `Retry-After`) executed prior to KDF verification.
+- See [docs/security/phase-7.2/RESIDUAL_RISK_REGISTER.md](docs/security/phase-7.2/RESIDUAL_RISK_REGISTER.md) for remaining pre-production items (`F-13` KMS/HSM & distributed rate limiting).

@@ -62,7 +62,7 @@ const ExecutionSummarySchema = z.object({
   id: z.string(),
   status: z.string(),
   sandboxTool: z.string(),
-  output: z.record(z.unknown()).nullable().optional(),
+  output: z.record(z.string(), z.unknown()).nullable().optional(),
   outputSummary: z.string().nullable().optional(),
   errorCode: z.string().nullable().optional(),
   errorMessage: z.string().nullable().optional(),

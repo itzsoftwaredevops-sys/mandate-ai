@@ -62,6 +62,17 @@ export interface AgentCredentialRecord {
   createdAt: Date;
 }
 
+export interface UserSessionRecord {
+  id: string;
+  userId: string;
+  organizationId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  lastSeenAt: Date | null;
+  createdAt: Date;
+}
+
 export interface IdentityStore {
   findUserByEmail(email: string): Promise<UserRecord | null>;
   findUserById(id: string): Promise<UserRecord | null>;
@@ -158,6 +169,15 @@ export interface IdentityStore {
     newExpiresAt: Date | null;
   }): Promise<{ revoked: AgentCredentialRecord; created: AgentCredentialRecord } | null>;
   touchAgentCredentialLastUsed(credentialId: string, usedAt: Date): Promise<void>;
+
+  createSession(input: {
+    userId: string;
+    organizationId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }): Promise<UserSessionRecord>;
+  findSessionByTokenHash(tokenHash: string): Promise<UserSessionRecord | null>;
+  revokeSessionByTokenHash(tokenHash: string, revokedAt: Date): Promise<boolean>;
 }
 
 export class PrismaIdentityStore implements IdentityStore {
@@ -474,6 +494,36 @@ export class PrismaIdentityStore implements IdentityStore {
       data: { lastUsedAt: usedAt },
     });
   }
+
+  async createSession(input: {
+    userId: string;
+    organizationId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }): Promise<UserSessionRecord> {
+    return this.db.userSession.create({
+      data: {
+        userId: input.userId,
+        organizationId: input.organizationId,
+        tokenHash: input.tokenHash,
+        expiresAt: input.expiresAt,
+      },
+    });
+  }
+
+  async findSessionByTokenHash(tokenHash: string): Promise<UserSessionRecord | null> {
+    return this.db.userSession.findUnique({
+      where: { tokenHash },
+    });
+  }
+
+  async revokeSessionByTokenHash(tokenHash: string, revokedAt: Date): Promise<boolean> {
+    const result = await this.db.userSession.updateMany({
+      where: { tokenHash, revokedAt: null },
+      data: { revokedAt },
+    });
+    return result.count > 0;
+  }
 }
 
 /**
@@ -486,6 +536,7 @@ export class InMemoryIdentityStore implements IdentityStore {
   private memberships = new Map<string, MembershipRecord>();
   private agents = new Map<string, AgentRecord>();
   private credentials = new Map<string, AgentCredentialRecord>();
+  private sessions = new Map<string, UserSessionRecord>();
 
   async findUserByEmail(email: string): Promise<UserRecord | null> {
     for (const u of this.users.values()) {
@@ -826,5 +877,38 @@ export class InMemoryIdentityStore implements IdentityStore {
     if (c) {
       this.credentials.set(credentialId, { ...c, lastUsedAt: usedAt });
     }
+  }
+
+  async createSession(input: {
+    userId: string;
+    organizationId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }): Promise<UserSessionRecord> {
+    const record: UserSessionRecord = {
+      id: randomUUID(),
+      userId: input.userId,
+      organizationId: input.organizationId,
+      tokenHash: input.tokenHash,
+      expiresAt: input.expiresAt,
+      revokedAt: null,
+      lastSeenAt: null,
+      createdAt: new Date(),
+    };
+    this.sessions.set(input.tokenHash, record);
+    return record;
+  }
+
+  async findSessionByTokenHash(tokenHash: string): Promise<UserSessionRecord | null> {
+    return this.sessions.get(tokenHash) ?? null;
+  }
+
+  async revokeSessionByTokenHash(tokenHash: string, revokedAt: Date): Promise<boolean> {
+    const existing = this.sessions.get(tokenHash);
+    if (!existing || existing.revokedAt !== null) {
+      return false;
+    }
+    this.sessions.set(tokenHash, { ...existing, revokedAt });
+    return true;
   }
 }

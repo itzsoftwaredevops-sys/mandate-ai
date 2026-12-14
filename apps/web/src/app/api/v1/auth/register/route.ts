@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
         organization: result.organization,
         role: result.role,
       },
-      { status: 201 }
+      { status: 201, headers: { "Cache-Control": "no-store" } }
     );
     setSessionCookie(response, result.sessionToken);
     return response;
