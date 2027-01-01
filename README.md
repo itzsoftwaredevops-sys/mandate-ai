@@ -22,6 +22,8 @@ Autonomous AI agents increasingly call state-changing tools — reading customer
 
 ---
 
+[Project overview · MANDATE AI and agent authorization](https://abdulganiyyu-dev.web.app/projects/mandate-ai)
+
 ## 2. Architecture Overview
 
 ```text
